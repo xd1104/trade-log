@@ -6080,7 +6080,7 @@ def main():
             print("⚠️ [小台] 找不到跟微台同月的小台合約：%s" % str(e)[:120])
         broker.configure(api, contract, {"MXF": mxf})   # 真實下單要用同一個連線與同一組合約
         # ⭐ 2026-11-27 查詢預算（品管 M1）：斷線期間收不到委託／成交通知 ⇒ 重連後馬上對一次帳；今天的 K 棒快取作廢
-        if broker.has_position() or time.time() - float(broker._LAST_RECONCILE.get("at") or 0.0) > 1800:
+        if time.time() - float(broker._LAST_RECONCILE.get("at") or 0.0) > (300 if broker.has_position() else 1800):
             broker.recon_kick("重連", after=(1.0,))   # ⭐ 11-30（品管 1）：假日一直重連時，空手 30 分鐘內問過就不再為重連問
         qbudget.kbars_reset()
         api.set_on_tick_fop_v1_callback(on_tick)

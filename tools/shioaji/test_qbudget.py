@@ -362,11 +362,37 @@ chk("2 秒後再問一次", len(calls), 2)
 chk("第 2 次之後要等 4 秒", round(broker._close_unknown_wait()), 4)
 broker._CLOSE_UNK["n"] = 9
 broker._CLOSE_UNK["at"] = time.time()
-chk("封頂 10 秒", round(broker._close_unknown_wait()), 10)
+chk("封頂 30 秒（跟最底層退避對齊）", round(broker._close_unknown_wait()), 30)
 broker.reconcile, broker.is_live = o_rec, o_live2
 broker.ON_QUERY_FAIL = o_hook
 broker._CLOSE_UNK.update(n=0, at=0.0)
 broker._state["position"] = None
+
+print("⑤c 最底層失敗退避：三種各自一份（品管複驗必修 A）")
+o_api_q = broker._state.get("api")
+broker._state["api"] = object()
+for k in ("pos", "margin", "pnl"):
+    broker._qf(k)
+broker._qfail_note(False, "x", kind="pnl")
+broker._qfail_note(False, "x", kind="pnl")
+chk("查平倉連續失敗 ⇒ 查平倉退避中", bool(broker._qfail_blocked("pnl")), True)
+chk("⛔ 查部位不受連累", broker._qfail_blocked("pos"), None)
+broker._qfail_note(True, kind="pos")
+chk("查部位成功 ⛔ 不會把查平倉的退避歸零", bool(broker._qfail_blocked("pnl")), True)
+broker._qfail_note(False, "x", kind="pos")
+chk("第 1 次失敗 ⇒ 馬上可以再試", broker._qfail_blocked("pos"), None)
+broker._state["api"] = object()
+chk("換了連線 ⇒ 查平倉的退避歸零", broker._qfail_blocked("pnl"), None)
+broker._state["api"] = o_api_q
+print("④d 問不到的背景重問逐次拉長（品管複驗必修 B）")
+broker._state["position"] = None
+broker._LAST_RECONCILE.update(at=t0, unknown=True, ok_once=False, unk_n=1)
+chk("剛重啟、第 1 次問不到 ⇒ 60 秒", broker._recon_due(t0 + 60), "retry-unknown")
+broker._LAST_RECONCILE["unk_n"] = 3
+chk("連續 3 次 ⇒ 240 秒（239 不問）", (broker._recon_due(t0 + 239), broker._recon_due(t0 + 240)), (None, "retry-unknown"))
+broker._LAST_RECONCILE["unk_n"] = 20
+chk("一直問不到 ⇒ 封頂 600 秒", (broker._recon_due(t0 + 599), broker._recon_due(t0 + 600)), (None, "retry-unknown"))
+broker._LAST_RECONCILE.update(unknown=False, ok_once=True, unk_n=0)
 
 print("②b K 棒到期規則")
 now_dt = datetime(2026, 11, 28, 10, 0)          # 週六

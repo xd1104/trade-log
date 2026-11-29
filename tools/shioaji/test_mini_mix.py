@@ -958,6 +958,7 @@ for it in range(N_PROP):
     F.update_status()
     F.update_status()
     F._hist = []
+    CLK.t += broker.QFAIL_MAX + 1          # ⭐ 2026-11-30：查詢恢復之後過一段時間（最底層失敗退避期滿）再對帳
     for _k in range(2):
         broker.reconcile()
     viol += [(it,) + tuple(b) for b in F.bad]
