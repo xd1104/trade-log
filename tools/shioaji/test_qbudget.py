@@ -162,6 +162,44 @@ Q.note("kbars", d0, who="t")
 chk("委託狀態、K 棒不算進永豐的總數", Q.month_total(d0), tot)
 reset_q()
 
+print("③b 保險絲（11-29）")
+reset_q()
+Q._BURST.update(ts=[], until=0.0, pushed=0.0, who=[])
+tb = datetime(2026, 11, 30, 10, 0)
+for i in range(Q.BURST_MAX):
+    Q.note("list_positions", tb + timedelta(seconds=i * 10), who="x.bg")
+chk("10 分鐘 30 次 ⇒ 還沒跳", (Q.bg_ok(tb + timedelta(seconds=300)), len(PUSHED)), (True, 0))
+Q.note("list_positions", tb + timedelta(seconds=305), who="x.bg")
+chk("第 31 次 ⇒ 跳：背景停", Q.bg_ok(tb + timedelta(seconds=306)), False)
+chk("推一則、講是誰", (len(PUSHED), "異常" in (PUSHED[-1] if PUSHED else "")), (1, True))
+for i in range(5):
+    Q.note("list_positions", tb + timedelta(seconds=310 + i), who="x.bg")
+chk("1 小時內不重推", len(PUSHED), 1)
+chk("最後一次超量之後 1 小時恢復", Q.bg_ok(tb + timedelta(seconds=314 + 3601)), True)
+Q.note("update_status", tb, who="x")
+Q._BURST.update(ts=[], until=0.0, pushed=0.0, who=[])
+for i in range(40):
+    Q.note("update_status", tb + timedelta(seconds=i), who="x")
+chk("不收費的（委託狀態）不算保險絲", Q._BURST["until"], 0.0)
+broker._state["position"] = None
+broker._LAST_RECONCILE.update(at=1.0, unknown=False, ok_once=True)
+Q._BURST["until"] = time.time() + 999
+calls_b = []
+o_rec_b, o_live_b = broker.reconcile, broker.is_live
+broker.reconcile = lambda: calls_b.append(1) or None
+broker.is_live = lambda: True
+broker.reconcile_tick()
+chk("保險絲跳了、空手 ⇒ 背景對帳不問", calls_b, [])
+broker._state["position"] = {"dir": 1}
+broker._LAST_RECONCILE["at"] = 1.0
+broker.reconcile_tick()
+chk("保險絲跳了、有部位 ⇒ 照問（停損安全）", calls_b, [1])
+broker.reconcile, broker.is_live = o_rec_b, o_live_b
+broker._state["position"] = None
+Q._BURST.update(ts=[], until=0.0, pushed=0.0, who=[])
+reset_q()
+PUSHED.clear()
+
 print("④ broker._recon_due")
 broker._LAST_RECONCILE.update(at=0.0, unknown=False)
 broker._RECON_KICK.update(due=[], why=None, cp=set())
@@ -205,6 +243,26 @@ broker._LAST_RECONCILE["ok_once"] = False
 chk("⭐M1 還沒成功對帳過＋空手＋問不到 ⇒ 60 秒就重問", broker._recon_due(t0 + 60), "retry-unknown")
 broker._LAST_RECONCILE["ok_once"] = True
 broker._LAST_RECONCILE["unknown"] = False
+print("④a 休市＋空手 ⇒ 背景不問（11-29 週末查詢線壞掉一天問 143 次）")
+broker.MARKET_OPEN = lambda w: False
+broker._state["position"] = None
+broker._LAST_RECONCILE.update(at=t0, unknown=True, ok_once=True)
+chk("休市、空手、問不到 ⇒ 10 小時都不問", broker._recon_due(t0 + 36000), None)
+broker._LAST_RECONCILE["unknown"] = False
+chk("休市、空手 ⇒ 6 小時保底也不問", broker._recon_due(t0 + 7 * 3600), None)
+broker.recon_kick("x", now=t0 + 100)
+chk("休市、空手 ⇒ 送了單／券商推通知的提醒照問（只有真的有事才會有）", (broker._recon_due(t0 + 106) or "").startswith("kick"), True)
+broker._RECON_KICK["due"] = []
+broker._LAST_RECONCILE.update(unknown=True, ok_once=False)
+chk("休市、剛重啟還沒確定過 ⇒ 29 分不問", broker._recon_due(t0 + 1799), None)
+chk("休市、剛重啟還沒確定過 ⇒ 30 分問", broker._recon_due(t0 + 1800), "retry-unknown")
+broker._state["position"] = {"dir": 1}
+broker._LAST_RECONCILE.update(unknown=True, ok_once=True)
+chk("休市但有部位、問不到 ⇒ 5 分鐘一次（休市不會觸發停損）", (broker._recon_due(t0 + 299), broker._recon_due(t0 + 300)), (None, "retry-unknown"))
+broker._state["position"] = None
+broker._LAST_RECONCILE.update(unknown=False, ok_once=True)
+broker.MARKET_OPEN = None
+
 print("④b 過渡狀態（品管 M3）")
 broker._state["position"] = {"dir": 1, "qty": 2, "own": True, "mix_sent_at": t0}
 broker._LAST_RECONCILE["at"] = t0
@@ -215,7 +273,10 @@ chk("晚到腿窗口內（100 秒）119 秒後不問", broker._recon_due(t0 + 21
 chk("晚到腿窗口內 120 秒後問", broker._recon_due(t0 + 220), "transient")
 broker._LAST_RECONCILE["at"] = t0 + 400
 chk("過了 300 秒窗口 ⇒ 回到 2 小時保底", broker._recon_due(t0 + 1000), None)
-for k, v in (("tp_pending", {"px": 1}), ("diff_susp", True), ("shrink_pend", True)):
+broker._state["position"] = {"dir": 1, "qty": 2, "own": True, "shrink_pend": True}
+broker._LAST_RECONCILE["at"] = t0
+chk("shrink_pend ⇒ 跟已實現損益同步 120 秒一次", (broker._recon_due(t0 + 119), broker._recon_due(t0 + 120)), (None, "transient"))
+for k, v in (("tp_pending", {"px": 1}), ("diff_susp", True)):
     broker._state["position"] = {"dir": 1, "qty": 2, "own": True, k: v}
     broker._LAST_RECONCILE["at"] = t0
     chk("%s ⇒ 15 秒問一次" % k, broker._recon_due(t0 + 15), "transient")
@@ -301,11 +362,37 @@ chk("2 秒後再問一次", len(calls), 2)
 chk("第 2 次之後要等 4 秒", round(broker._close_unknown_wait()), 4)
 broker._CLOSE_UNK["n"] = 9
 broker._CLOSE_UNK["at"] = time.time()
-chk("封頂 10 秒", round(broker._close_unknown_wait()), 10)
+chk("封頂 30 秒（跟最底層退避對齊）", round(broker._close_unknown_wait()), 30)
 broker.reconcile, broker.is_live = o_rec, o_live2
 broker.ON_QUERY_FAIL = o_hook
 broker._CLOSE_UNK.update(n=0, at=0.0)
 broker._state["position"] = None
+
+print("⑤c 最底層失敗退避：三種各自一份（品管複驗必修 A）")
+o_api_q = broker._state.get("api")
+broker._state["api"] = object()
+for k in ("pos", "margin", "pnl"):
+    broker._qf(k)
+broker._qfail_note(False, "x", kind="pnl")
+broker._qfail_note(False, "x", kind="pnl")
+chk("查平倉連續失敗 ⇒ 查平倉退避中", bool(broker._qfail_blocked("pnl")), True)
+chk("⛔ 查部位不受連累", broker._qfail_blocked("pos"), None)
+broker._qfail_note(True, kind="pos")
+chk("查部位成功 ⛔ 不會把查平倉的退避歸零", bool(broker._qfail_blocked("pnl")), True)
+broker._qfail_note(False, "x", kind="pos")
+chk("第 1 次失敗 ⇒ 馬上可以再試", broker._qfail_blocked("pos"), None)
+broker._state["api"] = object()
+chk("換了連線 ⇒ 查平倉的退避歸零", broker._qfail_blocked("pnl"), None)
+broker._state["api"] = o_api_q
+print("④d 問不到的背景重問逐次拉長（品管複驗必修 B）")
+broker._state["position"] = None
+broker._LAST_RECONCILE.update(at=t0, unknown=True, ok_once=False, unk_n=1)
+chk("剛重啟、第 1 次問不到 ⇒ 60 秒", broker._recon_due(t0 + 60), "retry-unknown")
+broker._LAST_RECONCILE["unk_n"] = 3
+chk("連續 3 次 ⇒ 240 秒（239 不問）", (broker._recon_due(t0 + 239), broker._recon_due(t0 + 240)), (None, "retry-unknown"))
+broker._LAST_RECONCILE["unk_n"] = 20
+chk("一直問不到 ⇒ 封頂 600 秒", (broker._recon_due(t0 + 599), broker._recon_due(t0 + 600)), (None, "retry-unknown"))
+broker._LAST_RECONCILE.update(unknown=False, ok_once=True, unk_n=0)
 
 print("②b K 棒到期規則")
 now_dt = datetime(2026, 11, 28, 10, 0)          # 週六

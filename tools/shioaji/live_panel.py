@@ -5006,6 +5006,10 @@ def _eq_due(now, has_pos=None):
                     break
     if why is None:
         return False
+    if why != "first" and not qbudget.bg_ok(now):
+        if why.startswith("checkpoint"):
+            q["done"].discard("%s %s" % (now.date(), why.split(" ", 1)[1]))   # ⭐ 品管：沒問到就別標成做過（之後補問）
+        return False                # ⭐ 11-29 保險絲：背景額度用完／跳了 ⇒ 這個檢查點不問
     q["first"] = False
     if why == "after-close":
         q["close_at"] = None
@@ -5759,6 +5763,8 @@ def _sim_has_position():
     try:
         if broker.has_position():
             return True
+        if not qbudget.bg_ok():
+            return True             # ⭐ 11-29 保險絲：背景額度用完／跳了 ⇒ 當成有部位（＝今天先不抓資料）
         return broker.broker_position() is not None
     except Exception:           # noqa: BLE001  ⛔ 問不到 ⇒ 當成有部位
         return True
@@ -5907,6 +5913,7 @@ def _recover_chain(pos):
 def main():
     # ⭐ 2026-11-27 查詢預算：本月用到 600／900／1,200／1,400／1,500 次各推一次手機；關掉時把計數落地
     qbudget.PUSH = _push
+    broker.MARKET_OPEN = lambda w: market_session(w) != "closed"   # ⭐ 2026-11-29：空手又休市 ⇒ 背景不對帳
     try:
         import atexit
         atexit.register(qbudget.save)
@@ -6073,7 +6080,8 @@ def main():
             print("⚠️ [小台] 找不到跟微台同月的小台合約：%s" % str(e)[:120])
         broker.configure(api, contract, {"MXF": mxf})   # 真實下單要用同一個連線與同一組合約
         # ⭐ 2026-11-27 查詢預算（品管 M1）：斷線期間收不到委託／成交通知 ⇒ 重連後馬上對一次帳；今天的 K 棒快取作廢
-        broker.recon_kick("重連", after=(1.0,))
+        if time.time() - float(broker._LAST_RECONCILE.get("at") or 0.0) > (300 if broker.has_position() else 1800):
+            broker.recon_kick("重連", after=(1.0,))   # ⭐ 11-30（品管 1）：假日一直重連時，空手 30 分鐘內問過就不再為重連問
         qbudget.kbars_reset()
         api.set_on_tick_fop_v1_callback(on_tick)
         api.set_on_bidask_fop_v1_callback(on_bidask)
@@ -6463,6 +6471,14 @@ def main():
                     # 休市時段（13:45~15:00、05:00~08:45）慢慢重試就好
                     last_retry = time.time()
                     try_reconnect("休市時段定期重試")
+                elif not market_open and CONN["ok"] and QUERY["fail"] > 0                         and time.time() - QUERY["reconn_at"] > 1800 and time.time() - last_retry > 1800:
+                    # ⭐ 2026-11-29：週末查詢線壞了（NotReady）舊版只在盤中重連 ⇒ 壞一整個週末。休市時 30 分鐘換一次線
+                    #    （登入不算永豐收費的查詢）；空手休市時背景本來就不問，所以這裡只看上一次問的結果。
+                    last_retry = time.time()
+                    if try_reconnect("休市時段查詢線壞掉（%s）" % (QUERY.get("last_err") or "")[:60]):
+                        query_reconnected()
+                    else:
+                        QUERY["reconn_at"] = time.time()
                 if not market_open:
                     DEPTH_WD["stale_s"] = None      # 休市時本來就沒有五檔 ⇒ 不示警
                 # 【程式下單】09:03:30 記一筆、13:47 之後補算 ±100。

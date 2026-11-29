@@ -2508,6 +2508,8 @@ try:
         "  部位卡（不畫停損）、【自動下單】金條、手機都換成那一句", _sn.get("lot_note"))
     real_stub([{"dir": "long", "entry": 12010.0, "exit": 12070.0, "qty": 1, "id": 31}])
     broker.resolve_shrink(now=_t + 25.0)
+    chk("  ⭐ 11-30 第二次也問不到 ⇒ 下一次隔 20 秒（10、20、40…逐次拉長）⇒ 25 秒時還不問", _RC["n"], 2)
+    broker.resolve_shrink(now=_t + 32.0)
     p = broker._state["position"]
     chk("  之後問到了 ⇒ 認回（我們剩 2 口）", (p.get("multi_unknown"), broker._ours_left(p)), (None, 2))
     live(False)

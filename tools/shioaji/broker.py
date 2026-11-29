@@ -162,6 +162,8 @@ def configure(api, contract, extra=None):
     """面板連上永豐之後叫一次。`extra`＝{"MXF": 小台合約}（⭐ 2026-11-06；沒給 ⇒ 只有微台）。"""
     _loop_reset()                          # ⭐ 第七輪品管 #2：重新連線 ⇒ 不沿用上一次的平倉單起算
     _CLOSE_UNK.update(n=0, at=0.0)         # ⭐ 2026-11-27：換了新連線 ⇒ 平倉前對帳的退避重來（新線馬上可以問）
+    for _q in _QFAILS.values():
+        _q.update(n=0, until=0.0, err=None)
     with _lock:
         _state["api"] = api
         _state["contract"] = contract
@@ -479,9 +481,15 @@ def _realized_day(d):
     某一天的已實現損益（⛔ 不用快取；問不到 ⇒ None）。realized_today 與「夜盤跨午夜對帳要看前一天」共用。
     ⭐ 2026-10-15 多帶 `id`（券商那一列的編號）：多口對帳要排除「進場那一刻就已經在的列」（見 _real_snapshot）。
     """
+    blk = _qfail_blocked("pnl")
+    if blk:
+        _state["last_error"] = "問不到已實現損益" + blk
+        return None
     try:
         rows = _state["api"].list_profit_loss(_state["account"], str(d), str(d)) or []
+        _qfail_note(True, kind="pnl")
     except Exception as e:
+        _qfail_note(False, e, kind="pnl")
         _state["last_error"] = "問不到已實現損益：" + str(e)[:120]
         return None
     out = []
@@ -503,6 +511,28 @@ def _realized_day(d):
         except Exception:
             pass
     return out
+
+
+_REAL_DISP = {"at": 0.0, "key": None}
+REAL_DISP_TTL = 900.0
+
+
+def _realized_for_holes(holes, now=None):
+    """
+    ⭐ 2026-11-29 查詢預算（Benson：「不要再有莫名其妙多查詢的東西」）：畫面每 0.25 秒叫 trades_today()，
+    只要今天有一筆缺出場價，舊版就每分鐘（問不到時是每一次）去查平倉損益＝收費查詢。
+    ⇒ 同一組缺洞 15 分鐘最多問一次（問不到也算問過）；背景額度用完／保險絲跳了就不問（留白）。
+    ⛔ 收盤守衛（auto_fire._already_closed）用 realized_today(fresh=True)，不走這裡。
+    """
+    now = time.time() if now is None else now
+    key = (id(_state["api"]),) + tuple((t.get("entry_time"), t.get("entry"), t.get("dir")) for t in holes)   # 換連線 ⇒ 重來
+    if _REAL_DISP["key"] == key and (now - _REAL_DISP["at"] < REAL_DISP_TTL or _REAL_DISP.get("n", 0) >= 4):
+        return _REALIZED["rows"] if _REALIZED["at"] > 0 else None     # ⭐ 品管 11：同一組洞最多試 4 次就放棄（留白）
+    if not _bg_ok():
+        return None
+    n = _REAL_DISP.get("n", 0) + 1 if _REAL_DISP["key"] == key else 1
+    _REAL_DISP.update(key=key, at=now, n=n)
+    return realized_today()
 
 
 def trades_today():
@@ -531,7 +561,7 @@ def trades_today():
              and not (isinstance(t.get("qty"), (int, float)) and t["qty"] > 1)]
     if not holes:
         return rows
-    real = realized_today()
+    real = _realized_for_holes(holes)
     if real is None:
         return rows          # 問不到 ⇒ 補不起來 ⇒ 留白（跟舊版行為一模一樣）
     pool = list(real)
@@ -689,6 +719,42 @@ def _fetch_word(st):
     return v.strip().lower()
 
 
+# ⭐⭐ 2026-11-30 收費查詢失敗退避（Benson：「那三條 api 會 call 的地方全部都要檢查過一遍，我不想再看到這種錯誤」）
+#    品管清點：查部位／查權益／查平倉 一失敗，好幾個地方會原地重試（05:00 補檢查每 0.5 秒、口數變少每 10 秒、
+#    送單前每 3 秒、平倉前…）⇒ 最壞每小時幾千次。⇒ 在**最底層**統一擋：這三種連續失敗（第 2 次起），接下來
+#    2、4、8、16、30 秒內（封頂 QFAIL_MAX）一律直接當「問不到」回去，⛔ 不真的打到永豐；成功一次就歸零；
+#    換新連線（configure）也歸零（新線馬上可以試）。呼叫端本來就把「問不到」當 unknown 處理（不送單、不定案）。
+QFAIL_MAX = 30.0
+_QFAILS = {}          # ⭐ 品管複驗必修 A：查部位／查權益／查平倉**各自**一份（一條壞不連累另一條：停損要的查部位不能被平倉損益拖下水）
+_QFAIL = _QFAILS.setdefault("pos", {"n": 0, "until": 0.0, "err": None})   # 舊名字留給測試／除錯看查部位那份
+
+
+def _qf(kind):
+    q = _QFAILS.setdefault(kind, {"n": 0, "until": 0.0, "err": None})
+    if q.get("api") is not _state["api"]:        # 換了一條連線 ⇒ 退避重來
+        q.update(n=0, until=0.0, err=None, api=_state["api"])
+    return q
+
+
+def _qfail_blocked(kind="pos"):
+    """⇒ 退避中就回那句錯（呼叫端當成問不到）；可以問 ⇒ None。"""
+    q = _qf(kind)
+    if time.time() < float(q["until"] or 0.0):
+        return "（剛剛查詢失敗，%.0f 秒後才再問）%s" % (q["until"] - time.time(), q["err"] or "")
+    return None
+
+
+def _qfail_note(ok, err=None, kind="pos"):
+    q = _qf(kind)
+    if ok:
+        q.update(n=0, until=0.0, err=None)
+        return
+    q["n"] = int(q["n"] or 0) + 1
+    if q["n"] >= 2:                            # 失敗一次馬上可以再試一次（偶發）；連續失敗才退避 2、4、8、16、30 秒
+        q["until"] = time.time() + min(QFAIL_MAX, 2.0 ** (q["n"] - 1))
+    q["err"] = (str(err) if err else "")[:100]
+
+
 def account_margin():
     """
     跟券商問「帳戶現在有多少錢」。⚠️ **唯讀**，⛔ 一張單都不會送。
@@ -702,9 +768,14 @@ def account_margin():
         return None, "面板還沒連上永豐"
     if acc is None:
         return None, "找不到期貨帳號（面板登入時沒撈到）"
+    blk = _qfail_blocked("margin")
+    if blk:
+        return None, "問不到帳戶餘額" + blk
     try:
         m = api.margin(acc)
+        _qfail_note(True, kind="margin")
     except Exception as e:
+        _qfail_note(False, e, kind="margin")
         return None, "問不到帳戶餘額：%s" % str(e)[:120]
     if m is None:
         return None, "永豐沒有回傳帳戶餘額"
@@ -733,9 +804,15 @@ def _broker_legs():
     api, acc = _state["api"], _state["account"]
     if api is None:
         return "unknown"
+    blk = _qfail_blocked()
+    if blk:
+        _state["last_error"] = "對帳失敗" + blk
+        return "unknown"
     try:
         rows = api.list_positions(acc) if acc else api.list_positions()
+        _qfail_note(True)
     except Exception as e:
+        _qfail_note(False, e)
         _state["last_error"] = f"對帳失敗：{str(e)[:120]}"
         return "unknown"
     # ⭐ 2026-11-05：問到了 ⇒ 之前那句「對帳失敗」已經過時，清掉（不然 11-03 04:11 的一次 500
@@ -928,8 +1005,10 @@ def _transient_gap(now):
         return None
     # ⭐ 品管第二輪建議 1：平倉過（close_reason）之後 tp_pending 不會再被補掛處理 ⇒ 不拿它當過渡狀態（否則整段 15 秒一次）
     tp_wait = pos.get("tp_pending") is not None and not pos.get("close_reason")
-    if tp_wait or pos.get("diff_susp") or pos.get("shrink_pend") or own_shell(pos):
+    if tp_wait or pos.get("diff_susp") or own_shell(pos):
         return RECON_TRANSIENT_EVERY
+    if pos.get("shrink_pend"):
+        return REAL_RETRY_S                    # ⭐ 11-30：口數變少待對帳靠的是已實現損益（120 秒一次），部位不必 15 秒問一次
     sa = pos.get("mix_sent_at")
     if isinstance(sa, (int, float)):
         age = now - float(sa)
@@ -938,6 +1017,33 @@ def _transient_gap(now):
         if 0 <= age < LATE_LEG_S:
             return RECON_LATE_EVERY
     return None
+
+
+# ⭐ 2026-11-29（Benson：「休市的時間在查甚麼查？根本沒下單」）：週六查詢線壞掉（NotReady），空手每 10 分鐘重問、
+#    週末又不重連 ⇒ 一天 143 次查部位全浪費。⇒ 空手又休市 ⇒ 背景完全不問；面板接上 MARKET_OPEN（沒接 ⇒ 當成開盤，測試照舊）。
+#    ⛔ 有部位、或剛重啟還沒成功對帳過（不知道有沒有部位）⇒ 照舊要問（休市時慢一點：RECON_UNKNOWN_CLOSED）。
+MARKET_OPEN = None
+RECON_UNKNOWN_CLOSED = 1800.0
+RECON_UNKNOWN_MAX = 600.0             # 問不到的重問最長間隔（有部位：停損看即時報價，平倉前還會當場再問）
+RECON_UNKNOWN_HOLD_CLOSED = 300.0      # ⭐ 11-30（品管 8）：休市抱著部位又問不到 ⇒ 5 分鐘一次（休市不會觸發停損）
+
+
+def _market_open(wall):
+    f = MARKET_OPEN
+    if f is None:
+        return True
+    try:
+        return bool(f(wall))
+    except Exception:                          # noqa: BLE001
+        return True
+
+
+def _bg_ok():
+    try:
+        import qbudget
+        return qbudget.bg_ok()
+    except Exception:                          # noqa: BLE001
+        return True
 
 
 def _recon_due(now, wall=None):
@@ -950,12 +1056,23 @@ def _recon_due(now, wall=None):
     due = _RECON_KICK["due"]
     if due and due[0] <= now:
         _RECON_KICK["due"] = [t for t in due if t > now]
+        if _state["position"] is None and (_RECON_KICK["why"] or "").startswith("重連")                 and not _market_open(wall or datetime.fromtimestamp(now)):
+            return None                        # ⭐ 11-30（品管 2）：休市空手換線 ⇒ 不為了「重連」去查部位
         return "kick:%s" % (_RECON_KICK["why"] or "")
     hold = _state["position"] is not None
+    wall = wall or datetime.fromtimestamp(now)
+    is_open = _market_open(wall)
+    if not hold and not is_open and _LAST_RECONCILE.get("ok_once"):
+        return None                            # 空手、休市、之前確定過 ⇒ 不問
     if _LAST_RECONCILE.get("unknown"):
         # ⭐ 品管 M1：還沒成功對帳過一次（剛重啟、記憶體是空的）⇒「空手」其實是「還不知道」⇒ 一律用短的那個
         quick = hold or not _LAST_RECONCILE.get("ok_once")
-        if now - at >= (RECON_UNKNOWN_HOLD if quick else RECON_UNKNOWN_FLAT):
+        gap = RECON_UNKNOWN_HOLD if quick else RECON_UNKNOWN_FLAT
+        if quick:                              # ⭐ 品管複驗必修 B：一直問不到 ⇒ 60、120、240…封頂 RECON_UNKNOWN_MAX（壞一整天不會每小時 60 次）
+            gap = min(RECON_UNKNOWN_MAX, RECON_UNKNOWN_HOLD * 2 ** max(0, int(_LAST_RECONCILE.get("unk_n") or 1) - 1))
+        if not is_open:
+            gap = RECON_UNKNOWN_CLOSED if not hold else RECON_UNKNOWN_HOLD_CLOSED   # 休市：空手 30 分、有部位 5 分
+        if now - at >= gap:
             return "retry-unknown"
         return None
     tg = _transient_gap(now)
@@ -963,7 +1080,6 @@ def _recon_due(now, wall=None):
         return "transient" if now - at >= tg else None
     if hold:
         return "hold" if now - at >= RECON_HOLD_EVERY else None
-    wall = wall or datetime.fromtimestamp(now)
     hm = wall.strftime("%H:%M")
     for cp in RECON_CHECKPOINTS:
         key = "%s %s" % (wall.date(), cp)
@@ -996,10 +1112,13 @@ def reconcile_tick():
     why = _recon_due(now)
     if why is None:
         return _state["position"]
+    if _state["position"] is None and not why.startswith("kick") and not _bg_ok():
+        return _state["position"]          # ⭐ 11-29 保險絲：空手時的背景對帳（不是剛送單）跳了就不問
     _LAST_RECONCILE["at"] = now
     _LAST_RECONCILE["why"] = why
     out = reconcile()
     _LAST_RECONCILE["unknown"] = (out == "unknown")
+    _LAST_RECONCILE["unk_n"] = int(_LAST_RECONCILE.get("unk_n") or 0) + 1 if out == "unknown" else 0
     if out != "unknown":
         _LAST_RECONCILE["ok_once"] = True
     return out
@@ -1285,7 +1404,7 @@ def _meta_apply(got, meta, late_pre=None):
     return "ok"
 
 
-REAL_RETRY_S = 10.0    # 等對帳期間問不到已實現損益 ⇒ 每幾秒才再問一次（⛔ 不要每輪都打券商）
+REAL_RETRY_S = 120.0   # 等對帳期間問不到已實現損益 ⇒ 最多隔幾秒再問（⭐ 11-30：10、20、40、80、120 秒逐次拉長）
 REAL_WARN_S = 60.0     # 等超過幾秒還問不到 ⇒ 提示改寫成「問不到 N 分鐘，停損不會執行」
 REAL_PX_EPS = 0.01     # 已實現那一列的進場價要落在我們成交價區間內（券商的每口進場價＝成交價；⛔ 不再外擴 1 點）
 
@@ -1333,7 +1452,8 @@ def resolve_shrink(now=None):
         real = None if prev is None else list(prev) + list(real)
     if real is None:
         with _lock:
-            sp["next_at"] = now + REAL_RETRY_S
+            sp["miss_n"] = int(sp.get("miss_n") or 0) + 1      # ⭐ 品管：10、20、40、80、120 秒逐次拉長（恢復時比較快）
+            sp["next_at"] = now + min(REAL_RETRY_S, 10.0 * 2 ** (sp["miss_n"] - 1))
             sp.setdefault("miss_since", now)
         return None
     base = p.get("real_base")
@@ -2960,7 +3080,7 @@ def close(reason):
         _close_lock.release()
 
 
-CLOSE_UNKNOWN_MAX = 10.0
+CLOSE_UNKNOWN_MAX = 30.0      # ⭐ 11-30（品管建議 9）：10 ⇒ 30（跟最底層退避對齊；問不到時本來就不會送單）
 _CLOSE_UNK = {"n": 0, "at": 0.0}
 
 
