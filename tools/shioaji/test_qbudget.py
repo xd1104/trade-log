@@ -205,6 +205,26 @@ broker._LAST_RECONCILE["ok_once"] = False
 chk("⭐M1 還沒成功對帳過＋空手＋問不到 ⇒ 60 秒就重問", broker._recon_due(t0 + 60), "retry-unknown")
 broker._LAST_RECONCILE["ok_once"] = True
 broker._LAST_RECONCILE["unknown"] = False
+print("④a 休市＋空手 ⇒ 背景不問（11-29 週末查詢線壞掉一天問 143 次）")
+broker.MARKET_OPEN = lambda w: False
+broker._state["position"] = None
+broker._LAST_RECONCILE.update(at=t0, unknown=True, ok_once=True)
+chk("休市、空手、問不到 ⇒ 10 小時都不問", broker._recon_due(t0 + 36000), None)
+broker._LAST_RECONCILE["unknown"] = False
+chk("休市、空手 ⇒ 6 小時保底也不問", broker._recon_due(t0 + 7 * 3600), None)
+broker.recon_kick("x", now=t0 + 100)
+chk("休市、空手 ⇒ 送了單／券商推通知的提醒照問（只有真的有事才會有）", (broker._recon_due(t0 + 106) or "").startswith("kick"), True)
+broker._RECON_KICK["due"] = []
+broker._LAST_RECONCILE.update(unknown=True, ok_once=False)
+chk("休市、剛重啟還沒確定過 ⇒ 29 分不問", broker._recon_due(t0 + 1799), None)
+chk("休市、剛重啟還沒確定過 ⇒ 30 分問", broker._recon_due(t0 + 1800), "retry-unknown")
+broker._state["position"] = {"dir": 1}
+broker._LAST_RECONCILE.update(unknown=True, ok_once=True)
+chk("休市但有部位 ⇒ 照舊 60 秒", broker._recon_due(t0 + 60), "retry-unknown")
+broker._state["position"] = None
+broker._LAST_RECONCILE.update(unknown=False, ok_once=True)
+broker.MARKET_OPEN = None
+
 print("④b 過渡狀態（品管 M3）")
 broker._state["position"] = {"dir": 1, "qty": 2, "own": True, "mix_sent_at": t0}
 broker._LAST_RECONCILE["at"] = t0

@@ -940,6 +940,23 @@ def _transient_gap(now):
     return None
 
 
+# ⭐ 2026-11-29（Benson：「休市的時間在查甚麼查？根本沒下單」）：週六查詢線壞掉（NotReady），空手每 10 分鐘重問、
+#    週末又不重連 ⇒ 一天 143 次查部位全浪費。⇒ 空手又休市 ⇒ 背景完全不問；面板接上 MARKET_OPEN（沒接 ⇒ 當成開盤，測試照舊）。
+#    ⛔ 有部位、或剛重啟還沒成功對帳過（不知道有沒有部位）⇒ 照舊要問（休市時慢一點：RECON_UNKNOWN_CLOSED）。
+MARKET_OPEN = None
+RECON_UNKNOWN_CLOSED = 1800.0
+
+
+def _market_open(wall):
+    f = MARKET_OPEN
+    if f is None:
+        return True
+    try:
+        return bool(f(wall))
+    except Exception:                          # noqa: BLE001
+        return True
+
+
 def _recon_due(now, wall=None):
     """背景對帳這一刻該不該問券商 ⇒ 原因字串或 None。⛔ 純記憶體。"""
     at = float(_LAST_RECONCILE.get("at") or 0.0)
@@ -952,10 +969,17 @@ def _recon_due(now, wall=None):
         _RECON_KICK["due"] = [t for t in due if t > now]
         return "kick:%s" % (_RECON_KICK["why"] or "")
     hold = _state["position"] is not None
+    wall = wall or datetime.fromtimestamp(now)
+    is_open = _market_open(wall)
+    if not hold and not is_open and _LAST_RECONCILE.get("ok_once"):
+        return None                            # 空手、休市、之前確定過 ⇒ 不問
     if _LAST_RECONCILE.get("unknown"):
         # ⭐ 品管 M1：還沒成功對帳過一次（剛重啟、記憶體是空的）⇒「空手」其實是「還不知道」⇒ 一律用短的那個
         quick = hold or not _LAST_RECONCILE.get("ok_once")
-        if now - at >= (RECON_UNKNOWN_HOLD if quick else RECON_UNKNOWN_FLAT):
+        gap = RECON_UNKNOWN_HOLD if quick else RECON_UNKNOWN_FLAT
+        if not hold and not is_open:
+            gap = RECON_UNKNOWN_CLOSED         # 剛重啟、休市、問不到 ⇒ 30 分鐘一次就好
+        if now - at >= gap:
             return "retry-unknown"
         return None
     tg = _transient_gap(now)
@@ -963,7 +987,6 @@ def _recon_due(now, wall=None):
         return "transient" if now - at >= tg else None
     if hold:
         return "hold" if now - at >= RECON_HOLD_EVERY else None
-    wall = wall or datetime.fromtimestamp(now)
     hm = wall.strftime("%H:%M")
     for cp in RECON_CHECKPOINTS:
         key = "%s %s" % (wall.date(), cp)
