@@ -99,15 +99,21 @@ def _roll(now=None):
 
 def _caller():
     """叫券商的是哪一支函式（跳過這一層）⇒ 'live_panel.poll_index' 這種字串。"""
+    # ⭐ 11-30（品管）：舊版永遠記成 broker._broker_legs（最裡面那層）⇒ 看不出是誰在查 ⇒ 跳過包裝函式，記「真正的呼叫者」
     try:
         here = str(HERE).replace("\\", "/").lower()
-        for fr in reversed(traceback.extract_stack(limit=12)):
+        for fr in reversed(traceback.extract_stack(limit=24)):
             fn = os.path.abspath(fr.filename).replace("\\", "/").lower()   # runpy 跑的檔名是相對路徑
-            if fn.startswith(here) and not fn.endswith("/qbudget.py"):
+            if fn.startswith(here) and not fn.endswith("/qbudget.py") and fr.name not in _WRAPPERS:
                 return "%s.%s" % (Path(fr.filename).stem, fr.name)
     except Exception:                       # noqa: BLE001
         pass
     return "?"
+
+
+_WRAPPERS = frozenset(("_broker_legs", "broker_position", "_leg_position", "reconcile", "realized_today",
+                       "_realized_day", "account_margin", "_update_status", "_send", "w", "<lambda>",
+                       "_fill_price", "_fill_price_many", "_reconcile_prefetch", "_own_reconcile", "_late_leg"))
 
 
 def note(method, now=None, who=None):
@@ -181,7 +187,7 @@ def bg_ok(now=None):
         t = (now or datetime.now()).timestamp()
         if t < _BURST["until"]:
             return False
-        return optional_ok(now)
+        return month_total(now) < MONTH_SOFT    # ⭐ 11-30（品管）：每日額度含送單那些必要的 ⇒ 不拿來擋帳戶權益、背景對帳
     except Exception:                       # noqa: BLE001
         return True
 

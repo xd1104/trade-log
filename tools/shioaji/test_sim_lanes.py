@@ -487,6 +487,9 @@ for label, now, pos, api_kw, want in (
 reset_state()
 api = FakeApi(ticks=full_ticks)
 chk("  問部位丟例外 ⇒ 當成有部位", S.fetch_ticks_day(api, lambda: 1 / 0, PAST, datetime(2026, 10, 23, 20, 0), qt="RT"), "position")
+chk("  ⭐ 11-30 有部位／問不到 ⇒ 10 分鐘內不再問部位", S.fetch_ticks_day(api, lambda: 1 / 0, PAST, datetime(2026, 10, 23, 20, 5), qt="RT"), "retry_wait")
+reset_state()
+api = FakeApi(ticks=full_ticks)
 chk("  13:50 整 ⇒ 可以抓（正控組：真的去要了）", (S.fetch_ticks_day(api, lambda: False, PAST, datetime(2026, 10, 23, 13, 50), qt="RT"),
                                           ("ticks", str(PAST)) in api.calls), ("saved", True))
 say((SL._ticks_dir() / f"{PAST}.csv.gz").exists(), "  正控組：存進（暫存區的）tick_hist/ticks/")

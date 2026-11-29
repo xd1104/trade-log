@@ -1457,6 +1457,7 @@ def fetch_gate(kind, api, has_position, now):
     except Exception:
         pos = True
     if pos is not False:                  # ⛔ 只有明確的 False 才算沒部位（None／"unknown"／其他 ⇒ 當成有）
+        _FAIL_AT[kind] = now              # ⭐ 11-30（品管 5）：有部位／問不到也隔 10 分鐘再看（舊版每分鐘都去問部位）
         return _set_fetch(kind, "position", "有部位（或問不到部位），先不抓", now)
     try:
         u = api.usage(timeout=SL.USAGE_TIMEOUT_MS)

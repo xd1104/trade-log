@@ -258,7 +258,7 @@ chk("休市、剛重啟還沒確定過 ⇒ 29 分不問", broker._recon_due(t0 +
 chk("休市、剛重啟還沒確定過 ⇒ 30 分問", broker._recon_due(t0 + 1800), "retry-unknown")
 broker._state["position"] = {"dir": 1}
 broker._LAST_RECONCILE.update(unknown=True, ok_once=True)
-chk("休市但有部位 ⇒ 照舊 60 秒", broker._recon_due(t0 + 60), "retry-unknown")
+chk("休市但有部位、問不到 ⇒ 5 分鐘一次（休市不會觸發停損）", (broker._recon_due(t0 + 299), broker._recon_due(t0 + 300)), (None, "retry-unknown"))
 broker._state["position"] = None
 broker._LAST_RECONCILE.update(unknown=False, ok_once=True)
 broker.MARKET_OPEN = None
@@ -273,7 +273,10 @@ chk("晚到腿窗口內（100 秒）119 秒後不問", broker._recon_due(t0 + 21
 chk("晚到腿窗口內 120 秒後問", broker._recon_due(t0 + 220), "transient")
 broker._LAST_RECONCILE["at"] = t0 + 400
 chk("過了 300 秒窗口 ⇒ 回到 2 小時保底", broker._recon_due(t0 + 1000), None)
-for k, v in (("tp_pending", {"px": 1}), ("diff_susp", True), ("shrink_pend", True)):
+broker._state["position"] = {"dir": 1, "qty": 2, "own": True, "shrink_pend": True}
+broker._LAST_RECONCILE["at"] = t0
+chk("shrink_pend ⇒ 跟已實現損益同步 120 秒一次", (broker._recon_due(t0 + 119), broker._recon_due(t0 + 120)), (None, "transient"))
+for k, v in (("tp_pending", {"px": 1}), ("diff_susp", True)):
     broker._state["position"] = {"dir": 1, "qty": 2, "own": True, k: v}
     broker._LAST_RECONCILE["at"] = t0
     chk("%s ⇒ 15 秒問一次" % k, broker._recon_due(t0 + 15), "transient")

@@ -673,6 +673,7 @@ def looks_ours(pos, ent):
 
 
 EOD_QUERY_GAP = 5.0
+EOD_LATE_GAP = 300.0
 _EODQ = {"at": 0.0, "pending": None}
 
 
@@ -768,6 +769,10 @@ def _eod_late(now):
     if ent is None or any(o.get("rec") == "eod" for o in rows):
         _DONE["eod"] = E
         return
+    # ⭐ 2026-11-30（品管 3）：問不到就每 0.5 秒重問到 08:45 ⇒ 兩次之間至少 EOD_LATE_GAP 秒
+    if broker.is_live() and 0 <= now.timestamp() - _EODQ.get("late_at", 0.0) < EOD_LATE_GAP:
+        return
+    _EODQ["late_at"] = now.timestamp()
     pos = broker.reconcile() if broker.is_live() else broker._state.get("position")
     if pos == "unknown":
         return                                        # 面板剛開、還沒連上 ⇒ 下一輪再問
