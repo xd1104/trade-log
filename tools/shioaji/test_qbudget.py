@@ -162,6 +162,44 @@ Q.note("kbars", d0, who="t")
 chk("委託狀態、K 棒不算進永豐的總數", Q.month_total(d0), tot)
 reset_q()
 
+print("③b 保險絲（11-29）")
+reset_q()
+Q._BURST.update(ts=[], until=0.0, pushed=0.0, who=[])
+tb = datetime(2026, 11, 30, 10, 0)
+for i in range(Q.BURST_MAX):
+    Q.note("list_positions", tb + timedelta(seconds=i * 10), who="x.bg")
+chk("10 分鐘 30 次 ⇒ 還沒跳", (Q.bg_ok(tb + timedelta(seconds=300)), len(PUSHED)), (True, 0))
+Q.note("list_positions", tb + timedelta(seconds=305), who="x.bg")
+chk("第 31 次 ⇒ 跳：背景停", Q.bg_ok(tb + timedelta(seconds=306)), False)
+chk("推一則、講是誰", (len(PUSHED), "異常" in (PUSHED[-1] if PUSHED else "")), (1, True))
+for i in range(5):
+    Q.note("list_positions", tb + timedelta(seconds=310 + i), who="x.bg")
+chk("1 小時內不重推", len(PUSHED), 1)
+chk("最後一次超量之後 1 小時恢復", Q.bg_ok(tb + timedelta(seconds=314 + 3601)), True)
+Q.note("update_status", tb, who="x")
+Q._BURST.update(ts=[], until=0.0, pushed=0.0, who=[])
+for i in range(40):
+    Q.note("update_status", tb + timedelta(seconds=i), who="x")
+chk("不收費的（委託狀態）不算保險絲", Q._BURST["until"], 0.0)
+broker._state["position"] = None
+broker._LAST_RECONCILE.update(at=1.0, unknown=False, ok_once=True)
+Q._BURST["until"] = time.time() + 999
+calls_b = []
+o_rec_b, o_live_b = broker.reconcile, broker.is_live
+broker.reconcile = lambda: calls_b.append(1) or None
+broker.is_live = lambda: True
+broker.reconcile_tick()
+chk("保險絲跳了、空手 ⇒ 背景對帳不問", calls_b, [])
+broker._state["position"] = {"dir": 1}
+broker._LAST_RECONCILE["at"] = 1.0
+broker.reconcile_tick()
+chk("保險絲跳了、有部位 ⇒ 照問（停損安全）", calls_b, [1])
+broker.reconcile, broker.is_live = o_rec_b, o_live_b
+broker._state["position"] = None
+Q._BURST.update(ts=[], until=0.0, pushed=0.0, who=[])
+reset_q()
+PUSHED.clear()
+
 print("④ broker._recon_due")
 broker._LAST_RECONCILE.update(at=0.0, unknown=False)
 broker._RECON_KICK.update(due=[], why=None, cp=set())

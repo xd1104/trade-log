@@ -59,6 +59,14 @@ GROUPS = (
     ("流量查詢", False, ("usage",)),
 )
 
+# ⭐ 2026-11-29 保險絲（Benson：「不要再有這種莫名其妙多查詢的東西了」）：
+#    收費查詢 BURST_WINDOW 秒內超過 BURST_MAX 次 ⇒ 背景的（不是送單／平倉的）查詢停 BURST_HOLD 秒＋推手機（附是誰在查）。
+#    今天背景已經用了 DAY_SOFT 次 ⇒ 今天背景也停。⛔ 送單、平倉、停損前的查詢永遠不擋。
+BURST_WINDOW = 600.0
+BURST_MAX = 30
+BURST_HOLD = 3600.0
+_BURST = {"ts": [], "until": 0.0, "pushed": 0.0}
+
 _L = threading.Lock()
 _S = {"month": None, "days": {}, "by": {}, "local": 0, "warned": [], "dirty": False, "saved": 0.0}
 PUSH = None                 # live_panel 接上：fn(title, body)；⛔ 預設不推（測試／腳本）
@@ -108,6 +116,7 @@ def note(method, now=None, who=None):
         now = now or datetime.now()
         who = who or _caller()
         fire = None
+        fire_burst = None
         with _L:
             _roll(now)
             if method in LOCAL_METHODS:
@@ -118,6 +127,10 @@ def note(method, now=None, who=None):
                 dd[method] = int(dd.get(method) or 0) + 1
                 k = "%s|%s" % (method, who)
                 _S["by"][k] = int(_S["by"].get(k) or 0) + 1
+                if method in BROKER_COUNTED:
+                    burst = _burst_note_locked(now.timestamp(), who)
+                    if burst:
+                        fire_burst = burst
                 tot = _month_total_locked()
                 for w in WARN_AT:
                     if tot >= w and w not in _S["warned"]:
@@ -126,9 +139,51 @@ def note(method, now=None, who=None):
             _S["dirty"] = True
         if fire is not None:
             _warn(*fire)
+        if fire_burst is not None:
+            _warn_burst(*fire_burst)
         maybe_save()
     except Exception:                       # noqa: BLE001
         pass
+
+
+def _burst_note_locked(t, who):
+    """記一次收費查詢的時間；超過保險絲 ⇒ 回 (次數, 主要呼叫者) 一次（之後 1 小時內不重推）。"""
+    b = _BURST
+    b["ts"] = [x for x in b["ts"] if x > t - BURST_WINDOW] + [t]
+    b.setdefault("who", []).append(who)
+    b["who"] = b["who"][-len(b["ts"]):]
+    if len(b["ts"]) > BURST_MAX:
+        b["until"] = t + BURST_HOLD
+        if t - b["pushed"] > BURST_HOLD:
+            b["pushed"] = t
+            top = {}
+            for w in b["who"]:
+                top[w] = top.get(w, 0) + 1
+            main = max(top.items(), key=lambda kv: kv[1])[0] if top else "?"
+            return (len(b["ts"]), main)
+    return None
+
+
+def _warn_burst(n, main):
+    fn = PUSH
+    if fn is None:
+        return
+    try:
+        fn("永豐查詢異常：10 分鐘查了 %d 次" % n,
+           "主要是 %s。背景查詢先停 1 小時，送單與停損照常。" % main)
+    except Exception:                       # noqa: BLE001
+        pass
+
+
+def bg_ok(now=None):
+    """背景（不是送單／平倉）的收費查詢現在能不能問：保險絲沒跳、今天背景還有額度、本月沒過軟上限。"""
+    try:
+        t = (now or datetime.now()).timestamp()
+        if t < _BURST["until"]:
+            return False
+        return optional_ok(now)
+    except Exception:                       # noqa: BLE001
+        return True
 
 
 def _warn(w, tot):

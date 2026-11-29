@@ -561,6 +561,7 @@ _entp = dict(pos)
 
 def eod_reset(ans):
     r_reset()
+    NF._EODQ.update(at=0.0, pending=None)          # ⭐ 2026-11-27 查詢預算：每個情境是新的一輪（收盤問券商的間隔重新算）
     run_until(TA, TA + timedelta(seconds=30))
     CALLS["close"].clear()
     broker._state["position"] = None                # 面板剛重啟：記憶體是空的
@@ -584,6 +585,7 @@ chk("  ⭐ 記憶體是空的、券商還有部位 ⇒ 平掉，⛔ 不准寫 fl
     (True, ["night_eod"], ["closed"]))
 eod_reset(lambda: "unknown")
 chk("  ⛔ 問不到券商 ⇒ 窗口內不下定論", (NF._eod(E, _N458), eod_rows()), (False, []))
+chk("  ⭐ 剛問過（5 秒內）⇒ 先不問、不下定論", (NF._eod(E, _N458), CALLS.get("rec_n", None) is None), (False, True))
 chk("  ⛔ 過了窗口還問不到 ⇒ 落地 failed", (NF._eod(E, _N500), eod_rows()), (True, ["failed"]))
 eod_reset(lambda: None)
 chk("  券商真的沒有部位 ⇒ flat", (NF._eod(E, _N458), eod_rows()), (True, ["flat"]))

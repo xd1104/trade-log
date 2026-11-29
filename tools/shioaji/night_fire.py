@@ -672,7 +672,20 @@ def looks_ours(pos, ent):
         return False
 
 
+EOD_QUERY_GAP = 5.0
+_EODQ = {"at": 0.0, "pending": None}
+
+
 def _eod(E, now):
+    """⇒ True＝這一晚的收盤平倉有定論了。（外層：問了券商但還沒定論 ⇒ 記下時間，EOD_QUERY_GAP 秒內不再問）"""
+    _EODQ["pending"] = None
+    done = _eod_inner(E, now)
+    if not done and _EODQ.get("pending") is not None:
+        _EODQ["at"] = _EODQ["pending"]
+    return done
+
+
+def _eod_inner(E, now):
     """⇒ True＝這一晚的收盤平倉有定論了。"""
     rows = rows_of(E)
     if any(o.get("rec") == "eod" for o in rows):
@@ -686,6 +699,13 @@ def _eod(E, now):
         return False                                  # 還沒到這一筆的平倉時刻
     # ⭐ 2026-11-02：跟日盤收盤同一個作法，問券商不信記憶體 —— 04:58 剛重啟時記憶體是空的，
     #    舊版會把還開著的部位寫成「已經沒有部位」然後收工，留倉到 08:45 都沒有停損。
+    # ⭐ 2026-11-29 查詢預算：這支每 0.5 秒被叫；問不到／剛結算要再看那幾種情況會一路問到 04:59:50
+    #    （最多兩百多次收費查詢）⇒ 兩次問券商之間至少隔 EOD_QUERY_GAP 秒。
+    #    ⚠️ 用傳進來的 now（測試、重播可控）；只有「問了、但還沒定論（回 False）」才起算間隔。
+    _ts = now.timestamp()
+    if broker.is_live() and 0 <= _ts - _EODQ["at"] < EOD_QUERY_GAP:
+        return False
+    _EODQ["pending"] = _ts if broker.is_live() else None
     pos = broker.reconcile() if broker.is_live() else broker._state.get("position")
     if pos == "unknown":
         if _in(now, start, EOD_UNTIL):

@@ -505,6 +505,27 @@ def _realized_day(d):
     return out
 
 
+_REAL_DISP = {"at": 0.0, "key": None}
+REAL_DISP_TTL = 900.0
+
+
+def _realized_for_holes(holes, now=None):
+    """
+    ⭐ 2026-11-29 查詢預算（Benson：「不要再有莫名其妙多查詢的東西」）：畫面每 0.25 秒叫 trades_today()，
+    只要今天有一筆缺出場價，舊版就每分鐘（問不到時是每一次）去查平倉損益＝收費查詢。
+    ⇒ 同一組缺洞 15 分鐘最多問一次（問不到也算問過）；背景額度用完／保險絲跳了就不問（留白）。
+    ⛔ 收盤守衛（auto_fire._already_closed）用 realized_today(fresh=True)，不走這裡。
+    """
+    now = time.time() if now is None else now
+    key = tuple((t.get("entry_time"), t.get("entry"), t.get("dir")) for t in holes)
+    if _REAL_DISP["key"] == key and now - _REAL_DISP["at"] < REAL_DISP_TTL:
+        return _REALIZED["rows"] if _REALIZED["at"] > 0 else None
+    if not _bg_ok():
+        return None
+    _REAL_DISP.update(key=key, at=now)
+    return realized_today()
+
+
 def trades_today():
     """
     今天的成績單，舊到新。
@@ -531,7 +552,7 @@ def trades_today():
              and not (isinstance(t.get("qty"), (int, float)) and t["qty"] > 1)]
     if not holes:
         return rows
-    real = realized_today()
+    real = _realized_for_holes(holes)
     if real is None:
         return rows          # 問不到 ⇒ 補不起來 ⇒ 留白（跟舊版行為一模一樣）
     pool = list(real)
@@ -957,6 +978,14 @@ def _market_open(wall):
         return True
 
 
+def _bg_ok():
+    try:
+        import qbudget
+        return qbudget.bg_ok()
+    except Exception:                          # noqa: BLE001
+        return True
+
+
 def _recon_due(now, wall=None):
     """背景對帳這一刻該不該問券商 ⇒ 原因字串或 None。⛔ 純記憶體。"""
     at = float(_LAST_RECONCILE.get("at") or 0.0)
@@ -1019,6 +1048,8 @@ def reconcile_tick():
     why = _recon_due(now)
     if why is None:
         return _state["position"]
+    if _state["position"] is None and not why.startswith("kick") and not _bg_ok():
+        return _state["position"]          # ⭐ 11-29 保險絲：空手時的背景對帳（不是剛送單）跳了就不問
     _LAST_RECONCILE["at"] = now
     _LAST_RECONCILE["why"] = why
     out = reconcile()

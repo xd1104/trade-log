@@ -5006,6 +5006,8 @@ def _eq_due(now, has_pos=None):
                     break
     if why is None:
         return False
+    if why != "first" and not qbudget.bg_ok(now):
+        return False                # ⭐ 11-29 保險絲：背景額度用完／跳了 ⇒ 這個檢查點不問
     q["first"] = False
     if why == "after-close":
         q["close_at"] = None
@@ -5759,6 +5761,8 @@ def _sim_has_position():
     try:
         if broker.has_position():
             return True
+        if not qbudget.bg_ok():
+            return True             # ⭐ 11-29 保險絲：背景額度用完／跳了 ⇒ 當成有部位（＝今天先不抓資料）
         return broker.broker_position() is not None
     except Exception:           # noqa: BLE001  ⛔ 問不到 ⇒ 當成有部位
         return True
