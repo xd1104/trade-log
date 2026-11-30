@@ -142,6 +142,18 @@ chk("那筆仍註明 11-16 晚", [i.get("night") for i in _D["2026-11-17"]["item
 _o2 = C.build(_r[:2], {"2026-11-16": _t["2026-11-16"]}, {}, [], G.eff_deposit)
 chk("下一列權益還沒出來 ⇒ 先不列", sum(d["trade"] for d in _o2["months"]["2026-11"]["days"]), 0)
 
+print("\n  ── ⭐ 11-30：週五夜盤凌晨出場（成績單記週六、沒有權益列）⇒ 記到下週一，不能被吞進手續費 ──")
+_r = [row("2026-11-27", 482674.0), row("2026-11-30", 437562.0, pl=-44590.0, fee=280.0, tax=242.0)]
+_t = {"2026-11-28": [{"date": "2026-11-28", "dir": "short", "qty": 4, "entry_time": "22:40:02", "entry": 38647.25,
+                      "exit_time": "04:58:01", "exit": 39196.5, "points": -549.2, "reason": "night_eod"}],
+      "2026-11-30": [{"date": "2026-11-30", "qty": 11, "entry_time": "09:15:00", "entry": 40665.6, "exit_time": "09:37:13",
+                      "exit": 40460.0, "points": -205.6, "product": "MIX", "mix": {"MXF": 10, "TMF": 1}}]}
+_D = {d["date"]: d for d in C.build(_r, _t, {}, [], G.eff_deposit)["months"]["2026-11"]["days"]}["2026-11-30"]
+chk("兩筆交易都在 11-30", len([i for i in _D["items"] if i["k"] == "trade"]), 2)
+chk("交易合計 ＝ -21,968 + -22,616", _D["trade"], -21968 - 22616)
+chk("手續費＋稅只剩幾百塊（不是兩萬多）", -1000 < _D["fee"] < 0, True)
+chk("沒有對不起來的差", _D["diff"], None)
+
 print("\n  ── 守門：面板有接、前端只畫 ──")
 src = __import__("testkit").panel_source(Path(__file__).parent / "live_panel.py")
 chk("/api/account/hist 端出 cash", '"cash": cashflow_view()' in src, True)

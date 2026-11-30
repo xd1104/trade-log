@@ -109,6 +109,11 @@ def build(rows, trades, day_res, night_res, eff_deposit, live=None, today=None):
                     bd = nx[0]
                 else:
                     bd = None              # 下一列權益還沒出來 ⇒ 先不列（出來那天就進）
+            if bd and bd not in rdates:
+                # ⭐ 2026-11-30 週五夜盤凌晨出場 ⇒ 成績單記在週六（沒有權益那一列）⇒ 以前整筆不見、虧損被算進「手續費」。
+                #   ⇒ 記到「日期在它之後的第一列權益」（券商也是算進下一個交易日）。
+                nx = [x for x in rdates if x > bd]
+                bd = nx[0] if nx else None
             if bd:
                 book.setdefault(bd, []).append(t)
     days = []
