@@ -288,7 +288,7 @@ SESSION_REF = {"api": None}          # K 線圖要用它去跟永豐要 K 棒
 # 測不出東西 —— 這裡純粹是多一個客觀數字，不是訊號。
 # 現貨 09:00 才開盤、13:30 收，比期貨晚開早收，所以會有「尚未開盤」的空窗。
 INDEX = {"price": None, "chg": None, "pct": None, "at": None, "contract": None, "ms": None}
-INDEX_ON = False         # ⭐ 2026-11-27 查詢預算：加權指數快照先關（只給基差那格用）
+INDEX_ON = True          # ⭐ 2026-11-30 打開回來：營業員確認快照不算 1,500 次（只算查部位／權益／平倉）
 INDEX_EVERY = 2.0        # 秒。指數輪詢的目標週期（實際週期 = max(這個值, 單次耗時)）
 CASH_OPEN = MC.as_time(MC.CASH_OPEN)
 CASH_CLOSE = pd.Timestamp("13:35").time()

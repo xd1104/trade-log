@@ -244,7 +244,7 @@ try:
     got = ds(api_off, C("TMFJ6", delivery_month="202610"), today=dt.date(2026, 9, 29))
     chk("  ⭐ 選擇權關著 ⇒ 只訂大台＋小台", [c.code for c in got], ["TXFJ6", "MXFJ6"])
     chk("  ⭐ 選擇權關著 ⇒ 不問快照", snaps, [])
-    chk("  ⭐ 正式預設是關的", "DEPTH_OPT_ON = False" in (HERE / "panel_depth.py").read_text(encoding="utf-8"), True)
+    chk("  ⭐ 正式預設是開的（11-30 打開回來）", "DEPTH_OPT_ON = True" in (HERE / "panel_depth.py").read_text(encoding="utf-8"), True)
     sys.modules["shioaji"] = real_sj
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

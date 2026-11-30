@@ -29,7 +29,7 @@ DEPTH_DIR = HERE / "depth_logs"        # ⛔ gitignore；備份只帶壓好的 .
 DEPTH = depth_writer.DepthWriter(DEPTH_DIR)
 # ⭐ 2026-11-27 查詢預算：選擇權五檔每次連線要訂 20 個合約＋一次快照（永豐「訂閱也算查詢」）
 #    ⇒ 一天幾次連線就幾十次 ⇒ 先關（大台、小台照錄）。要再開：改 True（每月約多 500～1,000 次）。
-DEPTH_OPT_ON = False
+DEPTH_OPT_ON = True    # ⭐ 2026-11-30 打開回來：訂閱／快照不算 1,500 次（營業員確認）
 DEPTH_OPT_STRIKES = 10                 # 價平附近幾個履約價（× 買權／賣權 ＝ 20 個合約）
 DEPTH_MAX_PCT = 70.0                   # 券商流量超過這個 % ⇒ 當天退訂大台與選擇權（微台照舊，下單不受影響）
 DEPTH_SUBS = {"contracts": [], "codes": [], "paused_day": None, "err": None, "at": None}
