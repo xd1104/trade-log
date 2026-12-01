@@ -3531,7 +3531,7 @@ def _lots_rows_now(now=None):
         lr = goal.live_row(m, d) if goal is not None else {"date": str(d)}
         lr.update(equity=float(m["equity_amount"]), live=True)
         if EQUITY.get("at"):
-            lr["at"] = str(EQUITY["at"])       # 券商那一份是幾點問的（lots._same_day 用）
+            lr["at"] = str(EQUITY["at"])       # 券商那一份是幾點問的（lots 只在 < 15:00 才信它的入金）
         rows.append(lr)
     return rows
 

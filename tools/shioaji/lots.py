@@ -779,8 +779,8 @@ def _latest_eq(rows):
 #    （研究：tick-research/ladder_tradeoff_2026-12-01.md 的 M1）。
 # ⇒ **升級**（_target 要升到哪一級、upgrade_check 的「權益」那一條）改看 `eq_up`：
 #    過去 UP_MIN_DAYS 個交易日（含今天）每天權益的**最低值**；剛賺到的錢要撐滿 20 個交易日才變成口數。
-#    ⭐ 入金／出金加回窗口：窗口裡較早那幾天的權益，加上「它之後到今天」的淨出入金（goal.eff_deposit 那一套），
-#       ⇒ 入金當天 eq_up 就跟著變高（⛔ 不會被鎖 20 天）；出金也一樣扣回去（⛔ 不會用出金前的高權益升級）。
+#    ⭐ 入金／出金加回窗口：窗口裡較早那幾天的權益，加上「它之後到今天」的淨出入金（_live_dep：只信確定的入金，見下面「出入金的前提」），
+#       ⇒ 券商出入金欄寫了的入金當天 eq_up 就跟著變高（記不到的入金見已知限制）；出金一定扣回去（⛔ 不會用出金前的高權益升級）。
 # ⛔ **減級完全不動**：照舊看當下權益（downgrade 收的是當天那一列，⛔ 不是 eq_up）。
 # ⭐ 要改天數只動 UP_MIN_DAYS 這一個數（畫面那一條的名字 EQ_UP_NAME 跟著它）。
 
@@ -803,14 +803,44 @@ def _eq_rows(rows):
     return rs
 
 
+# ── 出入金的前提（品管 r2，PM 12-01：真錢，寧可保守、寧可簡單）───────────────────────
+# 券商「出入金」欄（deposit_withdrawal）是照**日曆日**算、還是照**交易日**（夜盤 15:00 起算下一個交易日）算？
+#   equity/ 真實歷史只有每天 14:00 那一列，看不到 15:00 以後那一欄的樣子。唯一的線索是 09-30 傍晚那筆 1.3 萬：
+#   09-30 那列（14:00）沒有、10-01 那列（14:00）原本也寫 0（equity/2026.jsonl.bak-20261021-dep1001）——
+#   照交易日算的話，傍晚那筆會算在 10-01 那個交易日、10-01 那列應該寫 1.3 萬 ⇒ **傾向照日曆日**（跟 goal.py 10-07 的註解同一個結論）。
+#   但只有一個樣本、不知道確切幾點存的 ⇒ **判斷不了**，lots 一律照保守處理（goal.py 是畫面算月損益用的，不動）：
+#   ① equity/ 每一列自己的出入金欄（14:00 問的、那一天的）⇒ 照用（正負都信）。
+#   ② 盤中券商那一份的出入金欄 ⇒ 問的時間 < 15:00（`lr["at"]`）才信正的（入金）；負的（出金）一律信；拿不到時間 ⇒ 不信正的。
+#   ③ 其他推出來的差額（權益變化 − 已實現 − 未平倉變化：隔一天、隔週末、少列、14:00 之後）⇒ **只信負的**（當出金），
+#      正的一律當 0（⛔ 不當入金）。⇒ 寧可入金晚生效，⛔ 不准有誤升路徑。
+#   ⚠️ 已知限制：券商出入金欄記不到的入金（例：14:00 之後、週五晚上、週末入金）⇒ 窗口較早的日子不會加回，
+#      要等那幾天移出 20 天窗口才會反映（最多 20 個交易日）。平日 15:00 前入金、面板 15:00 前問到券商 ⇒ 當場生效。
+
+def _f(v):
+    """⚠️ 這一支的 _num 回的是真假，⛔ 不是數字 ⇒ 要數字用這個。"""
+    return float(v) if _num(v) else None
+
+
+def _net(o):
+    return (_f(o.get("settle_pl")) or 0.0) - float(o.get("fee") or 0) - float(o.get("tax") or 0)
+
+
+def _tol():
+    return getattr(goal, "DEP_TOL", 100.0) if goal is not None else 100.0
+
+
+def _neg(raw):
+    """推出來的差額：只認少了錢（當出金）。"""
+    return float(round(raw)) if (raw is not None and raw < -_tol()) else 0.0
+
+
 def _effs_of(rs):
     """
-    每一列那一段實際的出入金 ⇒ 跟盤中同一支 `_live_dep`（券商有寫用寫的；隔一天照 goal.infer_deposit 推，跟 eff_deposit 一樣）。
-    ⭐ 品管 r1（12-01）：⛔ 不直接用 goal._effs —— 11-27 起週末不問券商 ⇒ equity/ 週末沒有列（面板沒開的交易日也會少列），
-       相隔超過一天的兩列 goal 推不出來、當 0 ⇒ 週五 14:05 之後出金、週一那列出入金欄又是 0 ⇒ 窗口較早的日子沒扣回 ⇒ 誤升。
-       ⇒ 相隔超過一天也套 _live_dep 第③條：對不起來少了錢當出金、多了錢當 0（只會晚升）。
+    每一列那一段的出入金（規則見上面那段「出入金的前提」）：列自己的出入金欄照用；寫 0 ⇒ 推出來少了錢才當出金。
+    ⭐ 品管 r1：⛔ 不直接用 goal._effs（週末沒列時推不出來、週五晚上出金會漏）；
+    ⭐ 品管 r2：推出來多了錢也⛔ 不當入金（goal 會當）。
     """
-    return [_live_dep(rs[i - 1] if i else None, r) for i, r in enumerate(rs)]
+    return [_live_dep(rs[i - 1] if i else None, r, trust_pos=True) for i, r in enumerate(rs)]
 
 
 def _up_vals(rs, n, closed, tail_dep=0.0):
@@ -831,35 +861,34 @@ def _up_vals(rs, n, closed, tail_dep=0.0):
     return out
 
 
-def _live_dep(prev, lr):
+def _live_dep(prev, cur, trust_pos=None):
     """
     上一列（prev）之後到 cur（equity/ 的列，或盤中 goal.live_row 那種格式）那一段的出入金。
-    ① 券商有寫（deposit_withdrawal ≠ 0）⇒ 用寫的。
-    ② 跟上一列剛好隔一天 ⇒ 照 goal.infer_deposit 推（跟 eff_deposit 同一把尺、同一個 DEP_TOL）。
-    ③ 隔不只一天（週末／假日／面板沒開）推不準 ⇒ **保守**：推出來是「少了錢」就當出金（窗口裡較早的列跟著扣，eq_up 變低）；
-       推出來是「多了錢」就當 0（入金要等券商有寫、或 14:00 那一列落地後的每日檢查才算進去）。⇒ 只可能晚升、⛔ 不會多升。
-    ④ 欄位不夠推 ⇒ 0（eq_up 照樣含現在的權益，⛔ 不會高過現在）。
+    ① cur 的出入金欄寫了負的 ⇒ 出金，照用。
+    ② 寫了正的 ⇒ `trust_pos` 才信（equity/ 的列 ⇒ True；盤中那一份 ⇒ 問的時間 `at` < 15:00 才信）。
+    ③ 其他 ⇒ 推：隔一天照 goal.infer_deposit（週末重算那條修正一起用）；隔不只一天 ⇒ 權益變化 − 已實現 − 未平倉變化；
+       ⇒ **只認少了錢**（當出金），多了錢當 0。欄位不夠推 ⇒ 0（eq_up 照樣含現在的權益，⛔ 不會高過現在）。
     """
-    rec = lr.get("deposit")
-    if _num(rec) and rec:
+    if trust_pos is None:
+        at = str(cur.get("at") or "")
+        trust_pos = bool(at) and at < "15:00"
+    rec = _f(cur.get("deposit"))
+    if rec is not None and rec < -0.5:
+        return float(rec)
+    if rec is not None and rec > 0.5 and trust_pos:
         return float(rec)
     if prev is None or goal is None:
         return 0.0
     try:
-        inf = goal.infer_deposit(prev, lr)
+        inf = goal.infer_deposit(prev, cur)
     except Exception:                           # noqa: BLE001
         inf = None
-    tol = getattr(goal, "DEP_TOL", 100.0)
     if inf is not None:
-        return float(round(inf)) if abs(inf) > tol else 0.0
-    def f(v):                                   # ⚠️ 這一支的 _num 回的是真假，⛔ 不是數字
-        return float(v) if _num(v) else None
-    e0, e1, s1 = f(prev.get("equity")), f(lr.get("equity")), f(lr.get("settle_pl"))
-    if None in (e0, e1, s1):
+        return _neg(inf)
+    e0, e1 = _f(prev.get("equity")), _f(cur.get("equity"))
+    if None in (e0, e1) or _f(cur.get("settle_pl")) is None:
         return 0.0
-    raw = e1 - e0 - (s1 - float(lr.get("fee") or 0) - float(lr.get("tax") or 0)) \
-        - ((f(lr.get("float_pl")) or 0.0) - (f(prev.get("float_pl")) or 0.0))
-    return float(round(raw)) if raw < -tol else 0.0
+    return _neg(e1 - e0 - _net(cur) - ((_f(cur.get("float_pl")) or 0.0) - (_f(prev.get("float_pl")) or 0.0)))
 
 
 def eq_up_live(rows, lr, closed=None, n=None):
@@ -889,51 +918,30 @@ def eq_up_live(rows, lr, closed=None, n=None):
     return min(vals + [float(lr["equity"])])
 
 
-def _same_day(row, lr):
-    """
-    券商那一份跟今天那一列是不是同一個交易日的帳 ⇒ True／False。
-    ・問的時間還不到 15:00（夜盤 15:00 起才算下一個交易日）⇒ 同一天。
-    ・已實現／手續費／稅都跟那一列一樣（14:05 落地之後、晚上下一次問券商之前，手上那一份就是 14:05 那一份）⇒ 同一天。
-    """
-    at = str(lr.get("at") or "")
-    if at and at < "15:00":
-        return True
-    for k in ("settle_pl", "fee", "tax"):
-        a, b = lr.get(k), row.get(k)
-        a = float(a) if _num(a) else 0.0
-        b = float(b) if _num(b) else 0.0
-        if abs(a - b) > 0.5:
-            return False
-    return True
-
-
 def _dep_after_row(row, lr):
     """
-    今天那一列落地之後的出入金。
-    ⭐ 品管 r1：同一個交易日（_same_day）⇒ 只看**差額**：出入金欄的差額（券商那一欄是今天累計）有就用；
-       沒有 ⇒ 權益差額扣掉已實現／手續費／稅的差額，對不起來少了錢當出金、多了錢當 0。
-       （舊版把整個已實現扣掉 ⇒ 日盤淨賺被當成出金：11-06 每日檢查 338,121、畫面卻算成 154,083）
-    已經換成下一個交易日（15:00 以後、已實現變了）⇒ 那一份的出入金／已實現是「下一個交易日」的、跟今天那一列分不清
-       ⇒ ⛔ 不拿它推入金；只認對不起來少了錢當出金（保守）。14:00 以後的入金過午夜（今天那一列變成昨天）或隔天每日檢查就算進去。
+    今天那一列（14:00 落地）之後到現在的出入金。
+    ⭐ 品管 r2（PM 12-01）：「是不是同一個交易日」**只看問券商的時間**（`lr["at"]` < 15:00），⛔ 不看欄位相同不相同
+       （r2 實證：日盤沒交易、有出金的那天，21:34 問 ⇒ 欄位剛好一樣 ⇒ 被當同一天 ⇒ 出金 −3,000 變成入金 +3,000 ⇒ 誤升）。
+    ・< 15:00（還是同一個交易日）⇒ 出入金欄差額：正的（同一天券商明確寫了）⇒ 入金；負的 ⇒ 出金；
+      沒差額 ⇒ 權益差 − 已實現差額，只認少了錢。
+    ・≥ 15:00 或拿不到時間 ⇒ ⛔ 不用出入金欄（不知道歸零了沒）；已實現是今天的還是下一個交易日的也分不清 ⇒
+      兩種都算，取比較少的那個，只認少了錢。⇒ 不會誤升；代價：當天日盤有賺、晚上問過券商之後，畫面的 eq_up
+      可能先少掉當天賺的（照日曆的話），到隔天 15:00 前問到券商、或隔天每日檢查就回正。
     """
-    def f(v):
-        return float(v) if _num(v) else None
-
-    def net(o):
-        return (f(o.get("settle_pl")) or 0.0) - float(o.get("fee") or 0) - float(o.get("tax") or 0)
-    e0, e1 = f(row.get("equity")), f(lr.get("equity"))
+    e0, e1 = _f(row.get("equity")), _f(lr.get("equity"))
     if None in (e0, e1):
         return 0.0
-    tol = getattr(goal, "DEP_TOL", 100.0) if goal is not None else 100.0
-    fl = (f(lr.get("float_pl")) or 0.0) - (f(row.get("float_pl")) or 0.0)
-    if _same_day(row, lr):
-        dd = (f(lr.get("deposit")) or 0.0) - (f(row.get("deposit")) or 0.0)
+    fl = (_f(lr.get("float_pl")) or 0.0) - (_f(row.get("float_pl")) or 0.0)
+    at = str(lr.get("at") or "")
+    if at and at < "15:00":
+        dd = (_f(lr.get("deposit")) or 0.0) - (_f(row.get("deposit")) or 0.0)
         if abs(dd) > 0.5:
             return float(dd)
-        raw = e1 - e0 - (net(lr) - net(row)) - fl
-    else:
-        raw = e1 - e0 - net(lr) - fl
-    return float(round(raw)) if raw < -tol else 0.0
+        return _neg(e1 - e0 - (_net(lr) - _net(row)) - fl)
+    same = e1 - e0 - (_net(lr) - _net(row)) - fl          # 假設券商那份還是今天的帳
+    nxt = e1 - e0 - _net(lr) - fl                         # 假設已經換成下一個交易日的帳
+    return _neg(min(same, nxt))
 
 
 def eq_up(rows, closed=None, n=None):
@@ -1656,7 +1664,7 @@ def live_check(eq, now=None, ctx=None, path=None, busy=False, rows=None, live=No
         lr = goal.live_row(live, today) if goal is not None else {"date": str(today)}
         lr["equity"] = float(eq)
         if (live or {}).get("_at"):
-            lr["at"] = str(live["_at"])                # 券商那一份是幾點問的（_same_day 用）
+            lr["at"] = str(live["_at"])                # 券商那一份是幾點問的（< 15:00 才信它的入金，見 _live_dep／_dep_after_row）
         equ = eq_up_live(rows, lr)
         if not _num(equ):
             return {"ran": False, "events": [], "err": None}

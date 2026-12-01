@@ -69,7 +69,7 @@ TP = dict(lots.TRIAL_DEFAULT, status="passed", passed_at="2026-10-21", jumped=Tr
 N = datetime(2026, 11, 2, 1, 0)
 # ⭐ 2026-12-01（M1）：入金當下那條要帶 equity/ 每天那幾列＋券商現在那一份（今天入金 9 萬 ⇒ 加回窗口裡每一天）
 R0 = [{"date": "2026-11-01", "equity": 261189.0}]
-DEP = {"deposit_withdrawal": 90000.0}
+DEP = {"deposit_withdrawal": 90000.0, "_at": "01:00:00"}
 chk("預設是自動升級", lots.AUTO_UPGRADE, True)
 
 print("\n=== ① 入金當下到門檻 ⇒ 直接升（能跳就跳）===")
