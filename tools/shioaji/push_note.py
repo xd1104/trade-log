@@ -32,6 +32,24 @@ def subs():
     return [s for s in (d.get("subs") or []) if isinstance(s, dict) and s.get("endpoint") and s.get("keys")]
 
 
+def under_test():
+    """
+    ⭐ 2026-12-01：測試在面板資料夾跑時（有 VAPID 私鑰）會把假通知推到他手機（「06-10 做多：測試假的」）。
+    ⇒ 跑測試一律不推：環境變數 TRADE_NO_PUSH（run_tests.py 會設、子行程會繼承），或主程式是 test_*.py／run_tests.py。
+    """
+    import os
+    if os.environ.get("TRADE_NO_PUSH"):
+        return True
+    main = sys.modules.get("__main__")
+    names = [os.path.basename(str(getattr(main, "__file__", "") or "")), os.path.basename(str(sys.argv[0] if sys.argv else ""))]
+    return any(n.startswith("test_") or n.startswith("run_tests") for n in names)
+
+
+if under_test():                               # ⭐ 子行程（面板直接叫 push_note.py 的那幾處）也繼承這個開關
+    import os as _os
+    _os.environ["TRADE_NO_PUSH"] = "1"
+
+
 def notify_bg(title, body):
     """
     ⭐ 2026-11-23：給面板／自動下單用 ⇒ 背景送一則手機通知（另開 py -3.11 行程，pywebpush 裝在那裡）。
@@ -39,6 +57,9 @@ def notify_bg(title, body):
     """
     import subprocess
     import threading
+    if under_test():
+        print("[通知] 測試中不推手機：%s" % title, flush=True)
+        return
 
     def run():
         try:
@@ -51,6 +72,9 @@ def notify_bg(title, body):
 
 
 def main():
+    if under_test():
+        print("測試中不推手機")
+        return 0
     ss = subs()
     if "--dry" in sys.argv:
         print("會送到 %d 支手機" % len(ss))

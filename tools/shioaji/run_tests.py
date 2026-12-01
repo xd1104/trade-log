@@ -68,7 +68,7 @@ def snapshot():
 
 def run_one(path):
     t0 = time.time()
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", TRADE_NO_PUSH="1")   # ⭐ 12-01 測試不准推手機
     try:
         # ⭐ 第 1 批後半：先 testkit.sandbox() 把真的資料檔／開關檔導到暫存區，再照原樣跑那支測試（__main__）
         boot = ("import sys, runpy, testkit; testkit.sandbox(); sys.argv = [%r]; "
