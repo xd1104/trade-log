@@ -861,17 +861,29 @@ def _up_vals(rs, n, closed, tail_dep=0.0):
     return out
 
 
+def _fresh_day(lr):
+    """
+    券商那一份是不是「今天（lr["date"]）15:00 以前問的」⇒ True／False。
+    ⭐ 品管 r3：`lr["at"]` 一定要是**完整日期時間**（"YYYY-MM-DDTHH:MM:SS"）、日期＝今天、時間 < 15:00 才算；
+       只有「幾點」、或是別天問的（過午夜、週末還拿著週一 14:05 那份）⇒ 一律當成拿不到時間（保守）。
+       （r3 實證：週一 14:05 那份到週二 01:00 還被當成今天 ⇒ 週一入金加兩次 ⇒ 誤升）
+    """
+    at = str((lr or {}).get("at") or "")
+    if len(at) < 19 or at[10] not in "T ":
+        return False
+    return at[:10] == str((lr or {}).get("date") or "")[:10] and at[11:19] < "15:00:00"
+
+
 def _live_dep(prev, cur, trust_pos=None):
     """
     上一列（prev）之後到 cur（equity/ 的列，或盤中 goal.live_row 那種格式）那一段的出入金。
     ① cur 的出入金欄寫了負的 ⇒ 出金，照用。
-    ② 寫了正的 ⇒ `trust_pos` 才信（equity/ 的列 ⇒ True；盤中那一份 ⇒ 問的時間 `at` < 15:00 才信）。
+    ② 寫了正的 ⇒ `trust_pos` 才信（equity/ 的列 ⇒ True；盤中那一份 ⇒ 今天 15:00 前問的才信，見 _fresh_day）。
     ③ 其他 ⇒ 推：隔一天照 goal.infer_deposit（週末重算那條修正一起用）；隔不只一天 ⇒ 權益變化 − 已實現 − 未平倉變化；
        ⇒ **只認少了錢**（當出金），多了錢當 0。欄位不夠推 ⇒ 0（eq_up 照樣含現在的權益，⛔ 不會高過現在）。
     """
     if trust_pos is None:
-        at = str(cur.get("at") or "")
-        trust_pos = bool(at) and at < "15:00"
+        trust_pos = _fresh_day(cur)
     rec = _f(cur.get("deposit"))
     if rec is not None and rec < -0.5:
         return float(rec)
@@ -899,7 +911,7 @@ def eq_up_live(rows, lr, closed=None, n=None):
       今天是交易日 ⇒ 取 n−1 列（加上現在共 n 天）；⭐ 品管 r1：今天不是交易日（週末、休市）⇒ 取 n 列（現在不算一天，
       不然週末畫面會少看一天、數字跳動）。今天的出入金從券商現在那一份推（_live_dep）。
     今天那一列已經落地（14:00～午夜）⇒ min（含今天那一列最近 n 個交易日列，現在的權益），之後的出入金見 _dep_after_row。
-    `lr["at"]`（"HH:MM:SS"，有給才用）＝ 券商那一份是幾點問的。
+    `lr["at"]`（完整日期時間 "YYYY-MM-DDTHH:MM:SS"，有給才用）＝ 券商那一份是什麼時候問的（見 _fresh_day）。
     ⭐ 盤中暴漲：現在的權益再高，過去 19 天最低那一天也拉住 ⇒ 不升。入金：每一天都加回 ⇒ 當場跟著變高。
     """
     if not isinstance(lr, dict) or not _num(lr.get("equity")):
@@ -933,8 +945,7 @@ def _dep_after_row(row, lr):
     if None in (e0, e1):
         return 0.0
     fl = (_f(lr.get("float_pl")) or 0.0) - (_f(row.get("float_pl")) or 0.0)
-    at = str(lr.get("at") or "")
-    if at and at < "15:00":
+    if _fresh_day(lr):
         dd = (_f(lr.get("deposit")) or 0.0) - (_f(row.get("deposit")) or 0.0)
         if abs(dd) > 0.5:
             return float(dd)
@@ -973,8 +984,7 @@ def eq_up_display(rows, closed=None, n=None):
     if not raw or not raw[-1].get("live"):
         return eq_up(raw, closed, n)
     lr, base = raw[-1], raw[:-1]
-    at = str(lr.get("at") or "")
-    if at and at < "15:00":
+    if _fresh_day(lr):
         return eq_up_live(base, lr, closed, n)
     v = eq_up(base, closed, n)
     if v is None:
@@ -1689,7 +1699,7 @@ def live_check(eq, now=None, ctx=None, path=None, busy=False, rows=None, live=No
         lr = goal.live_row(live, today) if goal is not None else {"date": str(today)}
         lr["equity"] = float(eq)
         if (live or {}).get("_at"):
-            lr["at"] = str(live["_at"])                # 券商那一份是幾點問的（< 15:00 才信它的入金，見 _live_dep／_dep_after_row）
+            lr["at"] = str(live["_at"])                # 券商那一份是什麼時候問的（完整日期時間；今天 15:00 前才信入金，見 _fresh_day）
         equ = eq_up_live(rows, lr)
         if not _num(equ):
             return {"ran": False, "events": [], "err": None}

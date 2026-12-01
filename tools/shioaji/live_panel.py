@@ -3530,8 +3530,8 @@ def _lots_rows_now(now=None):
         d = (now or datetime.now()).date()
         lr = goal.live_row(m, d) if goal is not None else {"date": str(d)}
         lr.update(equity=float(m["equity_amount"]), live=True)
-        if EQUITY.get("at"):
-            lr["at"] = str(EQUITY["at"])       # 券商那一份是幾點問的（lots 只在 < 15:00 才信它的入金）
+        if EQUITY.get("at_full"):
+            lr["at"] = str(EQUITY["at_full"])  # 券商那一份是什麼時候問的（完整日期時間；lots._fresh_day）
         rows.append(lr)
     return rows
 
@@ -5070,7 +5070,9 @@ def poll_equity():
                 m, err = broker.account_margin()
                 if m:
                     EQUITY.update({"m": m, "err": None,
-                                   "at": now.strftime("%H:%M:%S")})
+                                   "at": now.strftime("%H:%M:%S"),
+                                   # ⭐ M1 品管 r3：連日期一起存（lots 只信「今天 15:00 前問的」那一份的入金；只有幾點會把昨天那份當今天）
+                                   "at_full": now.isoformat(timespec="seconds")})
                     _equity_lot1(m)
                     _equity_write_day(m, now)
                 else:
@@ -5123,7 +5125,7 @@ def poll_equity():
                 # ⭐ 2026-12-01（M1）：帶 equity/ 每天那幾列＋券商現在那一份（今天的出入金從它推）⇒ 看 20 天最低
                 _lr = lots.live_check((EQUITY.get("m") or {}).get("equity_amount"), now,
                                       busy=broker.has_position(), rows=equity_hist_read(),
-                                      live=(dict(EQUITY["m"], _at=EQUITY.get("at"))
+                                      live=(dict(EQUITY["m"], _at=EQUITY.get("at_full"))
                                             if isinstance(EQUITY.get("m"), dict) else None))
                 if _lr.get("err"):
                     LOTS_ERR["err"] = _lr["err"]

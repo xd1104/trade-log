@@ -193,7 +193,7 @@ chk("  盤中暴漲到 46 萬（賺來的）⇒ ⛔ 不升", (r["ran"], st()["le
 chk("  那時的 eq_up ＝ 30 萬", lots.eq_up_live(past, {"date": TODAY, "equity": 460000.0, "deposit": 0.0,
                                                     "settle_pl": 160000.0}), 300000.0)
 r = lots.live_check(460000.0, now=N, ctx=ctx_ok(), rows=past,
-                    live={"deposit_withdrawal": 160000.0, "future_settle_profitloss": 0.0, "_at": "10:30:00"})
+                    live={"deposit_withdrawal": 160000.0, "future_settle_profitloss": 0.0, "_at": TODAY + "T10:30:00"})
 chk("  盤中入金 16 萬 ⇒ 當場升到 9＋4（45 萬那一級）", (st()["level"], "upgrade_auto" in [e["kind"] for e in r["events"]]),
     (9, True))
 chk("  紀錄的 eq_up ＝ 46 萬", [e.get("eq_up") for e in lots.read_log(50) if e.get("kind") == "suggest"][:1], [460000.0])
@@ -223,10 +223,10 @@ chk("  晚上出金 10 萬 ⇒ 當場扣（eq_up 30 萬）",
     lots.eq_up_live(TUE_ROWS, {"date": "2026-11-30", "equity": 350000.0, "deposit": -100000.0, "settle_pl": 0.0}), 300000.0)
 chk("  ⭐ 品管 r2：過午夜、手上還是 21:34 問的那一份 ⇒ 晚上那筆入金 ⛔ 不算（40 萬；已知限制）",
     lots.eq_up_live(TUE_ROWS, {"date": "2026-12-01", "equity": 550000.0, "deposit": 100000.0, "settle_pl": 0.0,
-                               "at": "21:34:00"}), 400000.0)
+                               "at": "2026-11-30" + "T21:34:00"}), 400000.0)
 chk("  隔天 08:50 問到、券商在那一天寫了入金 ⇒ 算（50 萬）",
     lots.eq_up_live(TUE_ROWS, {"date": "2026-12-01", "equity": 550000.0, "deposit": 100000.0, "settle_pl": 0.0,
-                               "at": "08:50:00"}), 500000.0)
+                               "at": "2026-12-01" + "T08:50:00"}), 500000.0)
 chk("  14:00 後的窗口跟每日檢查一樣是含今天那一列 20 個交易日",
     lots.eq_up_live(flat(D21[:1], 100000) + flat(D21[1:21], 300000), {"date": D21[20], "equity": 300000.0}), 300000.0)
 # 盤中出金：較早的列扣回
@@ -244,7 +244,7 @@ chk("  （_live_dep 推出來的就是 −5 萬）",
 chk("  週一、對不起來多了 8 萬 ⇒ ⛔ 不當入金（eq_up 40 萬，等券商有寫）",
     lots.eq_up_live(fri, {"date": MON, "equity": 480000.0, "deposit": 0.0, "settle_pl": 0.0}), 400000.0)
 chk("  週一 08:50 問的、券商有寫入金 8 萬 ⇒ 照寫的加回（48 萬）",
-    lots.eq_up_live(fri, {"date": MON, "equity": 480000.0, "deposit": 80000.0, "settle_pl": 0.0, "at": "08:50:00"}), 480000.0)
+    lots.eq_up_live(fri, {"date": MON, "equity": 480000.0, "deposit": 80000.0, "settle_pl": 0.0, "at": MON + "T08:50:00"}), 480000.0)
 chk("  ⭐ 品管 r2：同上但拿不到問的時間 ⇒ ⛔ 不信入金（40 萬）",
     lots.eq_up_live(fri, {"date": MON, "equity": 480000.0, "deposit": 80000.0, "settle_pl": 0.0}), 400000.0)
 chk("  欄位不夠推（沒有已實現）⇒ 0，eq_up 仍不高於現在權益",
@@ -253,17 +253,17 @@ chk("  欄位不夠推（沒有已實現）⇒ 0，eq_up 仍不高於現在權�
 print("\n=== ⑦ apply／畫面 ===")
 fresh(level=6, checked=D[-2], trial=TP)
 r = lots.live_check(460000.0, now=N, ctx=ctx_ok(), rows=past,
-                    live={"deposit_withdrawal": 160000.0, "future_settle_profitloss": 0.0, "_at": "10:30:00"})
+                    live={"deposit_withdrawal": 160000.0, "future_settle_profitloss": 0.0, "_at": TODAY + "T10:30:00"})
 lots.AUTO_UPGRADE = False
 fresh(level=6, checked=D[-2], trial=TP)
 r = lots.live_check(460000.0, now=N, ctx=ctx_ok(), rows=past,
-                    live={"deposit_withdrawal": 160000.0, "future_settle_profitloss": 0.0, "_at": "10:30:00"})
+                    live={"deposit_withdrawal": 160000.0, "future_settle_profitloss": 0.0, "_at": TODAY + "T10:30:00"})
 sug = st()["suggest"]
 chk("  只出建議（手動那條退路）：建議 9＋4、存的 eq 是 eq_up", (sug["to"], sug["eq"]), (9, 460000.0))
 live_last = {"date": TODAY, "equity": 460000.0, "deposit": 0.0, "settle_pl": 160000.0, "live": True}
 ok, msg = lots.apply_upgrade(sug["id"], now=N, rows=past + [live_last], ctx=ctx_ok())
 chk("  apply 帶「面板接上的現在那一列」：那一刻其實是賺來的 ⇒ 重驗不過、⛔ 不升", (ok, st()["level"]), (False, 6))
-ok, msg = lots.apply_upgrade(sug["id"], now=N, rows=past + [dict(live_last, deposit=160000.0, settle_pl=0.0, at="10:30:00")],
+ok, msg = lots.apply_upgrade(sug["id"], now=N, rows=past + [dict(live_last, deposit=160000.0, settle_pl=0.0, at=TODAY + "T10:30:00")],
                              ctx=ctx_ok())
 chk("  同一份、券商有寫入金 ⇒ 升得上去", (ok, st()["level"]), (True, 9))
 lots.AUTO_UPGRADE = True
@@ -319,15 +319,15 @@ DAYR[-1]["equity"] = 400000.0 - 800.0
 snap = {"date": D20[19], "equity": 399200.0, "deposit": 0.0, "settle_pl": 100000.0, "fee": 500.0, "tax": 300.0}
 chk("  必修 2：（每日檢查）日盤賺 10 萬 ⇒ 30 萬", lots.eq_up(DAYR), 300000.0)
 chk("  必修 2：畫面 14:05～21:34（券商那份＝14:05 問的那份）⇒ 一樣 30 萬（舊版 20 萬）",
-    lots.eq_up_live(DAYR, dict(snap, at="14:05:12")), 300000.0)
+    lots.eq_up_live(DAYR, dict(snap, at=D20[19] + "T14:05:12")), 300000.0)
 chk("  必修 2：14:30 問的（還不到 15:00）、之後又入金 5 萬 ⇒ 差額算入金",
-    lots.eq_up_live(DAYR, dict(snap, equity=449200.0, deposit=50000.0, at="14:30:00")), 350000.0)
+    lots.eq_up_live(DAYR, dict(snap, equity=449200.0, deposit=50000.0, at=D20[19] + "T14:30:00")), 350000.0)
 chk("  必修 2（r2）：券商那份是 14:05 問的（at）⇒ 日盤賺的不扣（30 萬）",
-    lots.eq_up_live(DAYR, dict(snap, at="14:05:12")), 300000.0)
+    lots.eq_up_live(DAYR, dict(snap, at=D20[19] + "T14:05:12")), 300000.0)
 chk("  必修 2（r2）：拿不到時間 ⇒ 保守（兩種都算取少的；日盤賺的會先被扣，⛔ 不會多升）",
     lots.eq_up_live(DAYR, snap) <= 300000.0, True)
 chk("  必修 2：已換成下一個交易日（已實現變了）⇒ 照舊只認出金",
-    lots.eq_up_live(DAYR, dict(snap, equity=409200.0, settle_pl=10000.0, fee=0.0, tax=0.0, at="22:10:00")), 300000.0)
+    lots.eq_up_live(DAYR, dict(snap, equity=409200.0, settle_pl=10000.0, fee=0.0, tax=0.0, at=D20[19] + "T22:10:00")), 300000.0)
 # 必修 2：關掉自動升級時，手動確認不可以被錯拒
 lots.AUTO_UPGRADE = False
 R2 = full(D20[:19], 300000.0) + [{"date": D20[19], "equity": 380000.0, "deposit": 60000.0, "settle_pl": 20000.0,
@@ -337,7 +337,7 @@ lots.daily_check(R2, now=datetime.fromisoformat(D20[19] + "T14:05:00"), ctx=ctx_
 sug = st()["suggest"]
 chk("  必修 2：入金 6 萬＋日盤賺 2 萬 ⇒ 建議 7＋3（eq_up 36 萬）", (sug.get("ok"), sug.get("to"), sug.get("eq")), (True, 7, 360000.0))
 ok, msg = lots.apply_upgrade(sug["id"], now=datetime.fromisoformat(D20[19] + "T18:00:00"),
-                             rows=R2 + [dict(R2[-1], live=True, at="14:05:00")], ctx=ctx_ok())
+                             rows=R2 + [dict(R2[-1], live=True, at=D20[19] + "T14:05:00")], ctx=ctx_ok())
 chk("  必修 2：18:00 手動確認（券商那份還是 14:05 那份）⇒ 升得上去（舊版錯拒）", (ok, st()["level"]), (True, 7))
 # 建議 5：apply 沒帶 rows ⇒ 只信 M1 算的建議
 fresh(level=6, checked=D20[19], trial=TP,
@@ -374,11 +374,11 @@ for nm, dep in (("出入金欄歸零（照交易日）", 0.0), ("出入金欄沒
     fresh(level=8, checked=B20[-1], trial=TP, up_at="2026-10-01")
     r = lots.live_check(457000.0, now=datetime(2026, 11, 20, 21, 34, 10), ctx=ctx_ok(), rows=RB,
                         live={"equity_amount": 457000.0, "deposit_withdrawal": dep, "future_settle_profitloss": 0.0,
-                              "fee": 0.0, "tax": 0.0, "_at": "21:34:05"})
+                              "fee": 0.0, "tax": 0.0, "_at": B20[-1] + "T21:34:05"})
     chk("  r2b：21:34 問券商、%s ⇒ ⛔ 不升 9＋4（舊版當成入金 +3,000 ⇒ 45.1 萬 ⇒ 自動升）" % nm,
         (st()["level"], [e["kind"] for e in r["events"]]), (8, []))
     chk("  r2b：那時的 eq_up 還是 44.8 萬（%s）" % nm,
-        lots.eq_up_live(RB, {"date": B20[-1], "equity": 457000.0, "deposit": dep, "settle_pl": 0.0, "at": "21:34:05"}),
+        lots.eq_up_live(RB, {"date": B20[-1], "equity": 457000.0, "deposit": dep, "settle_pl": 0.0, "at": B20[-1] + "T21:34:05"}),
         448000.0)
 # 反向：今天入金 5 萬（今天那列有寫），21:34 出入金欄歸零 ⇒ ⛔ 不可以變成假出金（品管建議 1：晚上畫面數字錯）
 RA = full(B20[:-1], 450000.0) + [{"date": B20[-1], "equity": 500000.0, "deposit": 50000.0, "settle_pl": 0.0,
@@ -386,32 +386,32 @@ RA = full(B20[:-1], 450000.0) + [{"date": B20[-1], "equity": 500000.0, "deposit"
 chk("  反向：每日檢查 ＝ 50 萬", lots.eq_up(RA), 500000.0)
 for nm, dep in (("歸零", 0.0), ("沒歸零", 50000.0)):
     chk("  反向：21:34 出入金欄%s ⇒ 一樣 50 萬（不把今天的入金當成晚上出金）" % nm,
-        lots.eq_up_live(RA, {"date": B20[-1], "equity": 500000.0, "deposit": dep, "settle_pl": 0.0, "at": "21:34:05"}),
+        lots.eq_up_live(RA, {"date": B20[-1], "equity": 500000.0, "deposit": dep, "settle_pl": 0.0, "at": B20[-1] + "T21:34:05"}),
         500000.0)
 chk("  反向：21:34 之後真的又出金 3 萬 ⇒ 當場扣（47 萬）",
-    lots.eq_up_live(RA, {"date": B20[-1], "equity": 470000.0, "deposit": 0.0, "settle_pl": 0.0, "at": "21:34:05"}),
+    lots.eq_up_live(RA, {"date": B20[-1], "equity": 470000.0, "deposit": 0.0, "settle_pl": 0.0, "at": B20[-1] + "T21:34:05"}),
     470000.0)
 chk("  反向：晚上（≥ 15:00）券商寫了入金 ⇒ ⛔ 不信（只會晚升）",
-    lots.eq_up_live(RA, {"date": B20[-1], "equity": 560000.0, "deposit": 110000.0, "settle_pl": 0.0, "at": "21:34:05"}),
+    lots.eq_up_live(RA, {"date": B20[-1], "equity": 560000.0, "deposit": 110000.0, "settle_pl": 0.0, "at": B20[-1] + "T21:34:05"}),
     500000.0)
 # 晚上兩種假設都要算：照日曆的話已實現還是今天的（日盤賠 5 萬）⇒ 只用「換日」那個假設會把晚上出金 3 萬藏掉
 RL = full(B20[:19], lambda d_: 300000.0 if d_ == B20[0] else 450000.0) + [
     {"date": B20[-1], "equity": 400000.0, "deposit": 0.0, "settle_pl": -50000.0, "float_pl": 0.0, "fee": 0.0, "tax": 0.0}]
 chk("  日盤賠 5 萬的晚上又出金 3 萬（已實現還是今天的）⇒ 最舊那天 30 萬扣回 ⇒ 27 萬",
-    lots.eq_up_live(RL, {"date": B20[-1], "equity": 370000.0, "deposit": 0.0, "settle_pl": -50000.0, "at": "21:34:05"}),
+    lots.eq_up_live(RL, {"date": B20[-1], "equity": 370000.0, "deposit": 0.0, "settle_pl": -50000.0, "at": B20[-1] + "T21:34:05"}),
     270000.0)
 chk("  （_live_dep：正的出入金欄沒有時間 ⇒ 0；負的照用）",
     (lots._live_dep(None, {"deposit": 5000.0}), lots._live_dep(None, {"deposit": -5000.0}),
-     lots._live_dep(None, {"deposit": 5000.0, "at": "10:00:00"})), (0.0, -5000.0, 5000.0))
+     lots._live_dep(None, {"deposit": 5000.0, "date": "2026-12-01", "at": "2026-12-01T10:00:00"})), (0.0, -5000.0, 5000.0))
 
 print("\n=== ⑩ PM 12-01：畫面顯示與升級判斷分開（晚上畫面＝每日檢查那個數，不跳）===")
 # 11-06 那種大賺日：今天那列日盤賺 10 萬（DAYR：前 19 天 30 萬、今天 39.92 萬）
 dv = lots.eq_up(DAYR)
 for nm, sp in (("已實現還是今天的（照日曆）", 100000.0), ("已換成下一個交易日（已實現 0）", 0.0)):
-    LV = dict(snap, settle_pl=sp, fee=(500.0 if sp else 0.0), tax=(300.0 if sp else 0.0), at="21:34:05", live=True)
+    LV = dict(snap, settle_pl=sp, fee=(500.0 if sp else 0.0), tax=(300.0 if sp else 0.0), at=D20[19] + "T21:34:05", live=True)
     chk("  大賺日 21:34、%s ⇒ 畫面＝每日檢查（30 萬）" % nm, lots.eq_up_display(DAYR + [LV]), dv)
     chk("  （升級判斷照舊保守：%s）" % nm, lots.eq_up(DAYR + [LV]) <= dv, True)
-LV = dict(snap, settle_pl=0.0, fee=0.0, tax=0.0, at="21:34:05", live=True)
+LV = dict(snap, settle_pl=0.0, fee=0.0, tax=0.0, at=D20[19] + "T21:34:05", live=True)
 chk("  晚上券商寫了出金 3 萬 ⇒ 畫面扣（27 萬）",
     lots.eq_up_display(DAYR + [dict(LV, equity=369200.0, deposit=-30000.0)]), dv - 30000.0)
 chk("  晚上券商寫了入金 5 萬 ⇒ 畫面不加（等隔天）",
@@ -419,13 +419,55 @@ chk("  晚上券商寫了入金 5 萬 ⇒ 畫面不加（等隔天）",
 chk("  拿不到時間 ⇒ 一樣是每日檢查那個數", lots.eq_up_display(DAYR + [{k: v for k, v in LV.items() if k != "at"}]), dv)
 # 像 11-20：今天那列已經記了出金 −3,000，晚上券商那一欄不管歸零還是還在 ⇒ 不重複扣
 for dep in (0.0, -3000.0):
-    LB = {"date": B20[-1], "equity": 457000.0, "deposit": dep, "settle_pl": 0.0, "at": "21:34:05", "live": True}
+    LB = {"date": B20[-1], "equity": 457000.0, "deposit": dep, "settle_pl": 0.0, "at": B20[-1] + "T21:34:05", "live": True}
     chk("  今天那列已記出金、晚上那一欄 %s ⇒ 畫面＝每日檢查 44.8 萬（不重複扣）" % dep,
         lots.eq_up_display(RB + [LB]), 448000.0)
 # 15:00 前 ⇒ 跟升級判斷同一個即時算法
-L14 = dict(snap, equity=449200.0, deposit=50000.0, at="14:30:00", live=True)
+L14 = dict(snap, equity=449200.0, deposit=50000.0, at=D20[19] + "T14:30:00", live=True)
 chk("  14:30 問的 ⇒ 即時算法（同一天入金 5 萬加回 ⇒ 35 萬）", lots.eq_up_display(DAYR + [L14]), 350000.0)
 chk("  沒有券商那一列 ⇒ 每日檢查那個數", lots.eq_up_display(DAYR), dv)
+
+print("\n=== ⑪ 品管 r3：查詢時間要連日期；別天問的那一份一律當拿不到時間 ===")
+# m1_r3b：週一 14:05 問到、當天入金 10 萬已寫進週一那列；之後都沒再問到券商
+R3 = weekdays("2026-10-27", 20)                              # 到 11-23（一）
+RR = [{"date": x, "equity": 340000.0, "deposit": 0.0, "settle_pl": 0.0, "float_pl": 0.0, "fee": 0.0, "tax": 0.0}
+      for x in R3[:-1]]
+RR.append({"date": R3[-1], "equity": 490000.0, "deposit": 100000.0, "settle_pl": 50000.0, "float_pl": 0.0, "fee": 0.0,
+           "tax": 0.0})
+chk("  r3b：（週一每日檢查 eq_up ＝ 44 萬）", lots.eq_up(RR), 440000.0)
+STALE = {"equity_amount": 490000.0, "deposit_withdrawal": 100000.0, "future_settle_profitloss": 50000.0,
+         "fee": 0.0, "tax": 0.0, "_at": "2026-11-23T14:05:10"}
+for when in (datetime(2026, 11, 23, 23, 0), datetime(2026, 11, 24, 1, 0), datetime(2026, 11, 24, 8, 0)):
+    fresh(level=8, checked=R3[-1], trial=TP, up_at="2026-10-01")
+    r = lots.live_check(490000.0, now=when, ctx=ctx_ok(), rows=RR, live=STALE)
+    chk("  r3b：%s 手上還是週一 14:05 那份 ⇒ ⛔ 不升（舊版入金加兩次 ⇒ 49 萬 ⇒ 升 9＋4）" % when,
+        (st()["level"], [e["kind"] for e in r["events"]]), (8, []))
+    lr = {"date": str(when.date()), "equity": 490000.0, "deposit": 100000.0, "settle_pl": 50000.0,
+          "at": "2026-11-23T14:05:10"}
+    chk("  r3b：%s 那時的 eq_up ≤ 44 萬" % when, lots.eq_up_live(RR, lr) <= 440000.0, True)
+    chk("  r3b：%s 畫面＝每日檢查 44 萬（別天的那一份 ⇒ 不走即時算法）" % when, lots.eq_up_display(RR + [dict(lr, live=True)]), 440000.0)
+chk("  （同一天 14:05 那份 ⇒ 還是當成今天、44 萬）",
+    lots.eq_up_live(RR, {"date": R3[-1], "equity": 490000.0, "deposit": 100000.0, "settle_pl": 50000.0,
+                         "at": "2026-11-23T14:05:10"}), 440000.0)
+# 跨週末：週五 10:00 問的那一份（寫了入金 8 萬）到週一 08:00 還拿著 ⇒ 不信入金
+FR = full(weekdays("2026-10-31", 19), 400000.0)              # 到 11-27（五）
+chk("  （上一列是 11-26（四））", FR[-1]["date"], "2026-11-26")
+chk("  跨週末：週五 10:00 那份在週一 08:00 ⇒ ⛔ 不信它的入金（40 萬）",
+    lots.eq_up_live(FR, {"date": "2026-11-30", "equity": 480000.0, "deposit": 80000.0, "settle_pl": 0.0,
+                         "at": "2026-11-27T10:00:00"}), 400000.0)
+chk("  同一份在週五當天 ⇒ 信（48 萬）",
+    lots.eq_up_live(FR, {"date": "2026-11-27", "equity": 480000.0, "deposit": 80000.0, "settle_pl": 0.0,
+                         "at": "2026-11-27T10:00:00"}), 480000.0)
+chk("  只有幾點（舊格式）⇒ 當拿不到時間（40 萬）",
+    lots.eq_up_live(FR, {"date": "2026-11-27", "equity": 480000.0, "deposit": 80000.0, "settle_pl": 0.0,
+                         "at": "10:00:00"}), 400000.0)
+chk("  _fresh_day：今天 14:59 ／今天 15:00 ／昨天 10:00 ／只有幾點",
+    [lots._fresh_day({"date": "2026-12-01", "at": a}) for a in
+     ("2026-12-01T14:59:59", "2026-12-01T15:00:00", "2026-11-30T10:00:00", "10:00:00")], [True, False, False, False])
+_src = (HERE / "live_panel.py").read_text(encoding="utf-8")
+chk("  live_panel 帶給 lots 的是完整日期時間（at_full），⛔ 不是只有幾點",
+    ('_at=EQUITY.get("at_full")' in _src, 'lr["at"] = str(EQUITY["at_full"])' in _src,
+     '"at_full": now.isoformat(timespec="seconds")' in _src, '_at=EQUITY.get("at"))' in _src), (True, True, True, False))
 
 chk("⛔ 沒碰到真的狀態檔路徑", (lots.LEVEL_FILE != REAL_LEVEL, lots.LOG_DIR != REAL_LOG), (True, True))
 shutil.rmtree(TMP, ignore_errors=True)
