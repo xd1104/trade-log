@@ -3483,12 +3483,11 @@ def lots_panel_now(now=None):
         lot1 = _lot1()[0]
         E = night_fire.evening_of(now) or now.date()
         # ⭐ 2026-12-01（M1）：升級看的權益＝過去 20 個交易日最低（出入金加回）⇒ 跟 live_check 同一支現算
-        equ = None
-        if eq is not None:
-            try:
-                equ = lots.eq_up(_lots_rows_now(now))
-            except Exception:                  # noqa: BLE001  ⛔ 算不出來 ⇒ panel 用上次檢查存的那一個
-                equ = None
+        # ⭐ 品管 r1：問不到券商（eq 是 None）也用 equity/ 每天那幾列算（_lots_rows_now 只在有券商數字時才接上現在那一列）
+        try:
+            equ = lots.eq_up(_lots_rows_now(now))
+        except Exception:                      # noqa: BLE001  ⛔ 算不出來 ⇒ panel 用上次檢查存的 conds.eq_up
+            equ = None
         P = lots.panel(now=now, eq=eq, lot1=lot1, E=E, eq_up=equ)
         # ⭐ QA r2 必修 2：多口部位不照平常規矩走（他自己加碼過／交接成他的手動部位／重啟後對不上／成交口數一度對不上）
         #    ⇒ 【自動下單】頂部金條＋分頁小金點＋手機「要注意的事」都要有一句白話（句子＝broker.pos_note，只讀記憶體）。
@@ -3531,6 +3530,8 @@ def _lots_rows_now(now=None):
         d = (now or datetime.now()).date()
         lr = goal.live_row(m, d) if goal is not None else {"date": str(d)}
         lr.update(equity=float(m["equity_amount"]), live=True)
+        if EQUITY.get("at"):
+            lr["at"] = str(EQUITY["at"])       # 券商那一份是幾點問的（lots._same_day 用）
         rows.append(lr)
     return rows
 
@@ -5122,7 +5123,8 @@ def poll_equity():
                 # ⭐ 2026-12-01（M1）：帶 equity/ 每天那幾列＋券商現在那一份（今天的出入金從它推）⇒ 看 20 天最低
                 _lr = lots.live_check((EQUITY.get("m") or {}).get("equity_amount"), now,
                                       busy=broker.has_position(), rows=equity_hist_read(),
-                                      live=EQUITY.get("m"))
+                                      live=(dict(EQUITY["m"], _at=EQUITY.get("at"))
+                                            if isinstance(EQUITY.get("m"), dict) else None))
                 if _lr.get("err"):
                     LOTS_ERR["err"] = _lr["err"]
                 lots_push(_lr.get("events"))

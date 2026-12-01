@@ -277,6 +277,82 @@ G = lots.goal_overlay({"ok": True, "eq": 460000.0, "steps": [{"lvl": 7, "eq": 35
 chk("  【帳戶】目標卡：⛔ 不寫「權益已經夠」、寫 20 天最低還差多少", ("已經夠" in G["pos"], "還差 30,000 元" in G["pos"],
                                                        G["steps"][0]["state"]), (False, True, ""))
 
+print("\n=== ⑧ 品管 r1 退件（12-01）===")
+
+
+def full(dates, eq, first_settle=0.0):
+    """帶已實現的列（跟 equity/ 一樣）：每一列的已實現＝跟前一列的權益差（⇒ 推不出出入金）。"""
+    out, prev = [], None
+    for d_ in dates:
+        out.append({"date": d_, "equity": float(eq if not callable(eq) else eq(d_)), "deposit": 0.0,
+                    "settle_pl": (first_settle if prev is None else float(eq if not callable(eq) else eq(d_)) - prev),
+                    "float_pl": 0.0, "fee": 0.0, "tax": 0.0})
+        prev = out[-1]["equity"]
+    return out
+
+
+# 必修 1：週末沒列（11-27 起週末不問券商）、週五 14:05 之後出金 20 萬、週一那列出入金欄 0
+F19 = weekdays("2026-11-03", 19)                            # 到 11-27（五）
+QA = full(F19, lambda d_: 450000.0 if d_ == F19[0] else 700000.0)
+MONR = {"date": "2026-11-30", "equity": 500000.0, "deposit": 0.0, "settle_pl": 0.0, "float_pl": 0.0, "fee": 0.0, "tax": 0.0}
+chk("  必修 1：週末沒列、週五晚出金 20 萬、週一出入金欄 0 ⇒ eq_up 25 萬（舊版 45 萬）", lots.eq_up(QA + [MONR]), 250000.0)
+fresh(level=8, checked="2026-11-27", trial=TP, up_at="2026-10-01")
+r = lots.daily_check(QA + [MONR], now=datetime(2026, 11, 30, 14, 6), ctx=ctx_ok())
+chk("  必修 1：每日檢查 ⛔ 不升（舊版自動升到 9＋4）", (st()["level"], [e["kind"] for e in r["events"]]), (8, []))
+chk("  必修 1：有週末列時一樣是 25 萬",
+    lots.eq_up(QA + [dict(MONR, date="2026-11-28"), dict(MONR, date="2026-11-29"), MONR]), 250000.0)
+chk("  必修 1：相隔超過一天、多了錢（券商沒寫）⇒ ⛔ 不當入金",
+    lots.eq_up(full(F19, 400000.0) + [dict(MONR, equity=480000.0)]), 400000.0)
+chk("  必修 1：相隔超過一天、券商有寫入金 ⇒ 照寫的加回",
+    lots.eq_up(full(F19, 400000.0) + [dict(MONR, equity=480000.0, deposit=80000.0)]), 480000.0)
+# 必修 2：14:05 落地後、晚上下一次問券商之前，手上那一份＝14:05 那一份 ⇒ 日盤淨賺 ⛔ 不可以當出金
+D20 = weekdays("2026-11-03", 20)
+DAYR = full(D20[:19], 300000.0) + [{"date": D20[19], "equity": 400000.0, "deposit": 0.0, "settle_pl": 100000.0,
+                                    "float_pl": 0.0, "fee": 500.0, "tax": 300.0}]
+DAYR[-1]["equity"] = 400000.0 - 800.0
+snap = {"date": D20[19], "equity": 399200.0, "deposit": 0.0, "settle_pl": 100000.0, "fee": 500.0, "tax": 300.0}
+chk("  必修 2：（每日檢查）日盤賺 10 萬 ⇒ 30 萬", lots.eq_up(DAYR), 300000.0)
+chk("  必修 2：畫面 14:05～21:34（券商那份＝今天那列）⇒ 一樣 30 萬（舊版 20 萬）", lots.eq_up_live(DAYR, snap), 300000.0)
+chk("  必修 2：14:30 問的（還不到 15:00）、之後又入金 5 萬 ⇒ 差額算入金",
+    lots.eq_up_live(DAYR, dict(snap, equity=449200.0, deposit=50000.0, at="14:30:00")), 350000.0)
+chk("  必修 2：已換成下一個交易日（已實現變了）⇒ 照舊只認出金",
+    lots.eq_up_live(DAYR, dict(snap, equity=409200.0, settle_pl=10000.0, fee=0.0, tax=0.0, at="22:10:00")), 300000.0)
+# 必修 2：關掉自動升級時，手動確認不可以被錯拒
+lots.AUTO_UPGRADE = False
+R2 = full(D20[:19], 300000.0) + [{"date": D20[19], "equity": 380000.0, "deposit": 60000.0, "settle_pl": 20000.0,
+                                  "float_pl": 0.0, "fee": 0.0, "tax": 0.0}]
+fresh(level=6, checked=D20[18], trial=TP)
+lots.daily_check(R2, now=datetime.fromisoformat(D20[19] + "T14:05:00"), ctx=ctx_ok())
+sug = st()["suggest"]
+chk("  必修 2：入金 6 萬＋日盤賺 2 萬 ⇒ 建議 7＋3（eq_up 36 萬）", (sug.get("ok"), sug.get("to"), sug.get("eq")), (True, 7, 360000.0))
+ok, msg = lots.apply_upgrade(sug["id"], now=datetime.fromisoformat(D20[19] + "T18:00:00"),
+                             rows=R2 + [dict(R2[-1], live=True)], ctx=ctx_ok())
+chk("  必修 2：18:00 手動確認（券商那份還是 14:05 那份）⇒ 升得上去（舊版錯拒）", (ok, st()["level"]), (True, 7))
+# 建議 5：apply 沒帶 rows ⇒ 只信 M1 算的建議
+fresh(level=6, checked=D20[19], trial=TP,
+      suggest={"ok": True, "id": "%s:6>7" % D20[19], "kind": "jump", "from": 6, "to": 7, "lots": "7＋3",
+               "eq": 360000.0, "eq_date": D20[19], "made": D20[19], "why": [], "conds": []})
+ok, msg = lots.apply_upgrade("%s:6>7" % D20[19], now=datetime.fromisoformat(D20[19] + "T18:00:00"), ctx=ctx_ok())
+chk("  建議 5：舊版建議（沒有 eq_kind）、沒帶 rows ⇒ ⛔ 不升", (ok, st()["level"]), (False, 6))
+lots.AUTO_UPGRADE = True
+# 建議 3：今天不是交易日 ⇒ 窗口取 20 列（現在不算一天）
+W20 = weekdays("2026-11-02", 20)                            # 11-02（一）～ 11-27（五）
+WR = full(W20, lambda d_: 100000.0 if d_ == W20[0] else 300000.0)
+chk("  建議 3：週六（不是交易日）⇒ 往前 20 個交易日都算（含 11-02 的 10 萬）",
+    lots.eq_up_live(WR, {"date": "2026-11-28", "equity": 300000.0, "deposit": 0.0, "settle_pl": 0.0}), 100000.0)
+chk("  建議 3：週一（交易日）⇒ 往前 19 個＋現在（11-02 出窗口）",
+    lots.eq_up_live(WR, {"date": "2026-11-30", "equity": 300000.0, "deposit": 0.0, "settle_pl": 0.0}), 300000.0)
+# 建議 4：舊存檔（權益那一條存的是當下權益、沒有 conds.eq_up）、又問不到券商 ⇒ ⛔ 不掛「20 天最低」的名字畫當下權益
+fresh(level=6, checked=D20[19], trial=TP,
+      conds={"at": D20[19], "eq": 460000.0, "to": 7, "kind": "jump", "ok": False, "why": [],
+             "list": [{"k": "eq", "name": "權益", "ok": True, "eq": 460000.0, "need": 350000, "gap": 0}]})
+P = lots.panel(now=N, eq=None)
+c = [x for x in P["conds"] if x["k"] == "eq"][0]
+chk("  建議 4：舊存檔、沒給 eq_up ⇒ 不拿舊的當下權益（算不出來就照實講）", (P["eq_up"], c["ok"], "46" in c["html"]),
+    (None, None, False))
+fresh(level=6, checked=D20[19], trial=TP, conds={"at": D20[19], "eq": 460000.0, "eq_up": 330000.0, "to": 7, "list": []})
+chk("  建議 4：新存檔 ⇒ 讀 conds.eq_up", lots.panel(now=N, eq=None)["eq_up"], 330000.0)
+
 chk("⛔ 沒碰到真的狀態檔路徑", (lots.LEVEL_FILE != REAL_LEVEL, lots.LOG_DIR != REAL_LOG), (True, True))
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n總結：" + ("全部通過 ✅" if not FAIL else "⛔ 有 %d 項沒過" % FAIL))
