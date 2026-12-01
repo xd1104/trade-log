@@ -67,11 +67,14 @@ def logs():
 
 TP = dict(lots.TRIAL_DEFAULT, status="passed", passed_at="2026-10-21", jumped=True)
 N = datetime(2026, 11, 2, 1, 0)
+# ⭐ 2026-12-01（M1）：入金當下那條要帶 equity/ 每天那幾列＋券商現在那一份（今天入金 9 萬 ⇒ 加回窗口裡每一天）
+R0 = [{"date": "2026-11-01", "equity": 261189.0}]
+DEP = {"deposit_withdrawal": 90000.0}
 chk("預設是自動升級", lots.AUTO_UPGRADE, True)
 
 print("\n=== ① 入金當下到門檻 ⇒ 直接升（能跳就跳）===")
 fresh(level=5, checked="2026-11-01", trial=TP)
-r = lots.live_check(351000.0, now=N, ctx=ctx_ok())
+r = lots.live_check(351000.0, now=N, rows=R0, live=DEP, ctx=ctx_ok())
 st, _ = lots.read_state()
 kinds = [e["kind"] for e in r["events"]]
 chk("  5 級 → 直接跳到 7 級（7＋3）", (st["level"], lots.ladder_lots(st["level"])), (7, (7, 3)))
@@ -81,7 +84,7 @@ L = [x for x in logs() if x.get("kind") == "upgrade_effective"]
 chk("  紀錄寫的是 by=auto", [x.get("by") for x in L], ["auto"])
 msg = [e for e in r["events"] if e["kind"] == "upgrade_auto"][0]["msg"]
 chk("  通知那句話開頭是「自動升級」", msg.startswith("自動升級"), True)
-r = lots.live_check(351000.0, now=N, ctx=ctx_ok())
+r = lots.live_check(351000.0, now=N, rows=R0, live=DEP, ctx=ctx_ok())
 st, _ = lots.read_state()
 chk("  再跑一次不會再升", (st["level"], [e["kind"] for e in r["events"]]), (7, []))
 
@@ -102,14 +105,14 @@ chk("  夜盤策略在「降級」⇒ 不升、沒有 upgrade_auto", (st["level"
 
 print("\n=== ④ 手上有部位 ⇒ 入金當下那條不跑 ===")
 fresh(level=5, checked="2026-11-01", trial=TP)
-r = lots.live_check(351000.0, now=N, ctx=ctx_ok(), busy=True)
+r = lots.live_check(351000.0, now=N, rows=R0, live=DEP, ctx=ctx_ok(), busy=True)
 st, _ = lots.read_state()
 chk("  有部位 ⇒ 不升", (r["ran"], st["level"]), (False, 5))
 
 print("\n=== ⑤ AUTO_UPGRADE=False ⇒ 只出建議（退路）===")
 lots.AUTO_UPGRADE = False
 fresh(level=5, checked="2026-11-01", trial=TP)
-r = lots.live_check(351000.0, now=N, ctx=ctx_ok())
+r = lots.live_check(351000.0, now=N, rows=R0, live=DEP, ctx=ctx_ok())
 st, _ = lots.read_state()
 chk("  只出建議、級數不變", (st["level"], st["suggest"]["ok"], bool(st["suggest"].get("confirmed"))), (5, True, False))
 lots.AUTO_UPGRADE = True

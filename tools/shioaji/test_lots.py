@@ -743,33 +743,37 @@ _tp = dict(lots.TRIAL_DEFAULT, status="passed", passed_at="2026-10-21", jumped=T
 _old = {"at": "2026-11-01", "eq": 261189.0, "to": 6, "kind": "jump", "ok": False, "why": ["權益不夠"],
         "list": [{"k": "eq", "name": "權益", "ok": False, "eq": 261189.0, "need": 300000, "gap": 38811.0}]}
 _N = datetime(2026, 11, 2, 1, 0)
+# ⭐ 2026-12-01（M1）：live_check 要帶 equity/ 每天那幾列＋券商現在那一份（今天入金 9 萬）
+_R0 = [{"date": "2026-11-01", "equity": 261189.0}]
+_DEP = {"deposit_withdrawal": 90000.0}
 clear_state()
 write_state(level=5, checked="2026-11-01", trial=_tp, conds=_old)
-_r = lots.live_check(351000.0, now=_N, ctx=ctx_ok(), busy=True)
+_r = lots.live_check(351000.0, now=_N, rows=_R0, live=_DEP, ctx=ctx_ok(), busy=True)
 say(not _r["ran"], "  ⛔ 手上有部位 ⇒ 不跑（權益含未實現）", _r)
-_P = lots.panel(now=_N, eq=351000.0)
+_P = lots.panel(now=_N, eq=351000.0,
+               eq_up=lots.eq_up_live(_R0, {"date": "2026-11-02", "equity": 351000.0, "deposit": 90000.0}))
 _c = [c for c in _P["conds"] if c["k"] == "eq"][0]
-say(_c["ok"] and "35.1" in _c["html"], "  ⭐ 還沒重算之前，權益那一條也照現在的數字畫", _c)
+say(_c["ok"] and "35.1" in _c["html"], "  ⭐ 還沒重算之前，權益那一條也照現在的數字畫（M1：入金加回之後的 20 天最低）", _c)
 chk("  還沒重算時的結論不寫「卡在條件」", _P["verdict"]["title"], "權益到了，等系統重新檢查")
-_r = lots.live_check(280000.0, now=_N, ctx=ctx_ok())
+_r = lots.live_check(280000.0, now=_N, rows=_R0, live=_DEP, ctx=ctx_ok())
 say(not _r["ran"], "  權益沒過門檻 ⇒ 不跑", _r)
-_r = lots.live_check(351000.0, now=_N, ctx=ctx_ok())
+_r = lots.live_check(351000.0, now=_N, rows=_R0, live=_DEP, ctx=ctx_ok())
 _s = lots.read_state()[0]
 chk("  ⭐ 權益夠 ⇒ 當場出建議、直接跳到撐得起的那一級（7＋3）",
     (_r["ran"], _s["suggest"]["ok"], _s["suggest"]["to"], _s["level"]), (True, True, 7, 5))
 chk("  ⛔ 不動每日檢查的進度", _s["checked"], "2026-11-01")
-_r = lots.live_check(351000.0, now=_N, ctx=ctx_ok())
+_r = lots.live_check(351000.0, now=_N, rows=_R0, live=_DEP, ctx=ctx_ok())
 say(not _r["ran"], "  ⛔ 已經有同一級的建議 ⇒ 不重算", _r)
 _ok, _m = lots.apply_upgrade(_s["suggest"]["id"], now=_N, rows=[{"date": "2026-11-02", "equity": 351000.0}],
                              ctx=ctx_ok())
 chk("  ⭐ 這個建議按確認升得上去", (_ok, lots.read_state()[0]["level"]), (True, 7))
 clear_state()
 write_state(level=5, checked="2026-11-01", trial=_tp, conds=_old)
-lots.live_check(351000.0, now=_N, ctx=ctx_ok(retire={"union": "watch", "trend": "ok"}))
+lots.live_check(351000.0, now=_N, rows=_R0, live=_DEP, ctx=ctx_ok(retire={"union": "watch", "trend": "ok"}))
 _s = lots.read_state()[0]
 say(not (_s.get("suggest") or {}).get("ok") and _s["conds"]["eq"] == 351000.0,
     "  ⛔ 其他條件沒過 ⇒ 不出建議，但條件更新成現在的權益", _s.get("conds"))
-_r = lots.live_check(351000.0, now=_N, ctx=ctx_ok())
+_r = lots.live_check(351000.0, now=_N, rows=_R0, live=_DEP, ctx=ctx_ok())
 say(not _r["ran"], "  ⛔ 同一天同一級只算一次", _r)
 
 clear_state()

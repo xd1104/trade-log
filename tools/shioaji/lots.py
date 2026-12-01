@@ -773,6 +773,148 @@ def _latest_eq(rows):
     return None, None
 
 
+# ══ 升級看的權益：過去 UP_MIN_DAYS 個交易日的最低（M1，2026-12-01 Benson 拍板）══════════════
+#
+# ⭐ 背景：11-02～11-13 權益一路衝、連升 6 級到 13＋5，接著連虧兩週吐掉高點約三成
+#    （研究：tick-research/ladder_tradeoff_2026-12-01.md 的 M1）。
+# ⇒ **升級**（_target 要升到哪一級、upgrade_check 的「權益」那一條）改看 `eq_up`：
+#    過去 UP_MIN_DAYS 個交易日（含今天）每天權益的**最低值**；剛賺到的錢要撐滿 20 個交易日才變成口數。
+#    ⭐ 入金／出金加回窗口：窗口裡較早那幾天的權益，加上「它之後到今天」的淨出入金（goal.eff_deposit 那一套），
+#       ⇒ 入金當天 eq_up 就跟著變高（⛔ 不會被鎖 20 天）；出金也一樣扣回去（⛔ 不會用出金前的高權益升級）。
+# ⛔ **減級完全不動**：照舊看當下權益（downgrade 收的是當天那一列，⛔ 不是 eq_up）。
+# ⭐ 要改天數只動 UP_MIN_DAYS 這一個數（畫面那一條的名字 EQ_UP_NAME 跟著它）。
+
+UP_MIN_DAYS = 20            # 交易日（平日、不在休市清單；equity/ 週末那幾列不算一天，但仍放進最低值裡比，只會更保守）
+EQ_UP_NAME = "權益（%d 天最低）" % UP_MIN_DAYS
+
+
+def _trade_day(ds, closed):
+    try:
+        d = date.fromisoformat(str(ds)[:10])
+    except ValueError:
+        return False
+    return d.weekday() < 5 and str(d) not in closed
+
+
+def _eq_rows(rows):
+    """有權益數字的那幾列，照日期舊到新（⛔ 不改呼叫端的 list）。"""
+    rs = [r for r in (rows or []) if isinstance(r, dict) and _num(r.get("equity")) and r.get("date")]
+    rs.sort(key=lambda r: str(r["date"])[:10])
+    return rs
+
+
+def _effs_of(rs):
+    """每一列那一段實際的出入金（goal.eff_deposit：券商有寫用寫的、漏寫推得出來就用推的）。"""
+    if goal is not None and hasattr(goal, "_effs"):
+        return [float(x or 0) for x in goal._effs(rs)]
+    return [float(r.get("deposit") or 0) if _num(r.get("deposit")) else 0.0 for r in rs]
+
+
+def _up_vals(rs, n, closed, tail_dep=0.0):
+    """
+    rs（舊到新、都有權益）⇒ 窗口裡每一列「加回之後出入金」的權益。
+    窗口 ＝ 從倒數第 n 個交易日列起到最後一列（中間夾的週末／休市列也放進來比）；交易日列不滿 n ⇒ 全部。
+    `tail_dep` ＝ 最後一列之後（今天盤中）的出入金，每一列都要加。
+    """
+    if not rs or n <= 0:
+        return []
+    effs = _effs_of(rs)
+    tdi = [i for i in range(len(rs)) if _trade_day(rs[i]["date"], closed)]
+    start = tdi[-n] if len(tdi) >= n else 0
+    out, after = [], float(tail_dep or 0)
+    for i in range(len(rs) - 1, start - 1, -1):
+        out.append(float(rs[i]["equity"]) + after)
+        after += effs[i]                      # 這一列那一段的出入金 ⇒ 對比它更早的列來說是「之後」的
+    return out
+
+
+def _live_dep(prev, lr):
+    """
+    盤中：上一列（prev）之後到現在（lr＝goal.live_row 那種格式）的出入金。
+    ① 券商有寫（deposit_withdrawal ≠ 0）⇒ 用寫的。
+    ② 跟上一列剛好隔一天 ⇒ 照 goal.infer_deposit 推（跟 eff_deposit 同一把尺、同一個 DEP_TOL）。
+    ③ 隔不只一天（週末／假日／面板沒開）推不準 ⇒ **保守**：推出來是「少了錢」就當出金（窗口裡較早的列跟著扣，eq_up 變低）；
+       推出來是「多了錢」就當 0（入金要等券商有寫、或 14:00 那一列落地後的每日檢查才算進去）。⇒ 只可能晚升、⛔ 不會多升。
+    ④ 欄位不夠推 ⇒ 0（eq_up 照樣含現在的權益，⛔ 不會高過現在）。
+    """
+    rec = lr.get("deposit")
+    if _num(rec) and rec:
+        return float(rec)
+    if prev is None or goal is None:
+        return 0.0
+    try:
+        inf = goal.infer_deposit(prev, lr)
+    except Exception:                           # noqa: BLE001
+        inf = None
+    tol = getattr(goal, "DEP_TOL", 100.0)
+    if inf is not None:
+        return float(round(inf)) if abs(inf) > tol else 0.0
+    def f(v):                                   # ⚠️ 這一支的 _num 回的是真假，⛔ 不是數字
+        return float(v) if _num(v) else None
+    e0, e1, s1 = f(prev.get("equity")), f(lr.get("equity")), f(lr.get("settle_pl"))
+    if None in (e0, e1, s1):
+        return 0.0
+    raw = e1 - e0 - (s1 - float(lr.get("fee") or 0) - float(lr.get("tax") or 0)) \
+        - ((f(lr.get("float_pl")) or 0.0) - (f(prev.get("float_pl")) or 0.0))
+    return float(round(raw)) if raw < -tol else 0.0
+
+
+def eq_up_live(rows, lr, closed=None, n=None):
+    """
+    盤中（live_check／畫面／apply 帶著券商現在那一份）的 eq_up。⛔ 純函式。
+    `rows` ＝ equity/ 每天那幾列；`lr` ＝ 現在那一份（goal.live_row 的欄位，`equity` 一定要有）。
+    今天那一列還沒落地（14:00 前、過午夜）⇒ min（今天以前最近 n−1 個交易日列各自加回之後的出入金＋今天的出入金，現在的權益），
+      今天的出入金從券商現在那一份推（_live_dep）。
+    今天那一列已經落地（14:00～午夜）⇒ min（含今天那一列最近 n 個交易日列，現在的權益），之後的出入金只認出金（_dep_after_row）。
+    ⭐ 盤中暴漲：現在的權益再高，過去 19 天最低那一天也拉住 ⇒ 不升。入金：每一天都加回 ⇒ 當場跟著變高。
+    """
+    if not isinstance(lr, dict) or not _num(lr.get("equity")):
+        return None
+    n = UP_MIN_DAYS if n is None else n
+    closed = KNOWN_CLOSED if closed is None else set(closed)
+    today = str(lr.get("date") or "")[:10]
+    base = [r for r in _eq_rows(rows) if str(r["date"])[:10] <= today and not r.get("live")]
+    if base and str(base[-1]["date"])[:10] == today:
+        # ⭐ 今天那一列已經落地（14:00 以後）⇒ 窗口跟每日檢查一樣（含今天那一列共 n 個交易日）再跟現在比。
+        #    14:00 之後券商那一份的出入金／已實現是不是已經換成「下一個交易日」的分不清楚（夜盤 15:00 起算下一個交易日）
+        #    ⇒ ⛔ 不拿它推入金（推錯會把日盤賺的當成入金、晚上就升級）；只認「對不起來少了錢」當出金（保守）。
+        #    14:00 之後入金 ⇒ 過午夜（券商換日、今天那一列變成昨天）或隔天每日檢查就算進去。
+        dep = _dep_after_row(base[-1], lr)
+        vals = _up_vals(base, n, closed, tail_dep=dep)
+    else:
+        dep = _live_dep(base[-1] if base else None, lr)
+        vals = _up_vals(base, n - 1, closed, tail_dep=dep)
+    return min(vals + [float(lr["equity"])])
+
+
+def _dep_after_row(row, lr):
+    """今天那一列落地之後的出入金：⛔ 只認少了錢（當出金，保守）；多了錢一律當 0。"""
+    def f(v):
+        return float(v) if _num(v) else None
+    e0, e1 = f(row.get("equity")), f(lr.get("equity"))
+    if None in (e0, e1):
+        return 0.0
+    raw = e1 - e0 - ((f(lr.get("settle_pl")) or 0.0) - float(lr.get("fee") or 0) - float(lr.get("tax") or 0)) \
+        - ((f(lr.get("float_pl")) or 0.0) - (f(row.get("float_pl")) or 0.0))
+    tol = getattr(goal, "DEP_TOL", 100.0) if goal is not None else 100.0
+    return float(round(raw)) if raw < -tol else 0.0
+
+
+def eq_up(rows, closed=None, n=None):
+    """
+    ⇒ 升級看的權益（M1）；沒有任何一列 ⇒ None。⛔ 純函式。
+    `rows` ＝ equity/ 每天那幾列（daily_check 那一份）；最後一列是 `live`（面板 _lots_rows_now 接上的券商現在那一份）
+    ⇒ 改走 eq_up_live（今天盤中的出入金從那一份算）。交易日列不滿 n ⇒ 用現有的列算。
+    """
+    n = UP_MIN_DAYS if n is None else n
+    closed = KNOWN_CLOSED if closed is None else set(closed)
+    raw = [r for r in (rows or []) if isinstance(r, dict)]
+    if raw and raw[-1].get("live"):
+        return eq_up_live(raw[:-1], raw[-1], closed, n)
+    vals = _up_vals(_eq_rows(raw), n, closed)
+    return min(vals) if vals else None
+
+
 def _gather(ctx):
     """升級條件要的三樣東西 ⇒ (quality, retire, retire_err, incidents)。`ctx` 有給（測試）就用它的。"""
     ctx = ctx or {}
@@ -999,6 +1141,7 @@ def _target(st, eq):
       "jump"     ＝ 試車過了 ⇒ 權益撐得起的那一級（goal.level_of；不夠就給「下一級」讓畫面講還差多少）
       "trialing" ＝ 試車中 ⇒ 不出建議（to＝None）
       None       ＝ 已經最高一級
+    ⭐ 2026-12-01（M1）：`eq` ＝ eq_up（⛔ 不是當下權益）—— 跳到哪一級看的是過去 20 個交易日的最低。
     """
     lv = st.get("level") or 0
     lad = _ladder()
@@ -1022,6 +1165,7 @@ def upgrade_check(st, eq, eq_date, today, quality, retire, retire_err=None, to=N
     `to`（apply 用）：照建議那一級驗（權益後來又漲過更高一級也不會變成「級數對不上」）。
     `conds` 給畫面（順序：權益／下單錯誤／策略狀態／試車／上次升級／事故）。⭐ 11-13 起沒有「平均滑價」那一條。
     ⚠️ 營運那幾條（自動登入、他會手動平倉、升 5＋2 前談停電備援）程式查不到 ⇒ 不在這裡判，畫面確認時要他自己看。
+    ⭐ 2026-12-01（M1）：`eq` 一律傳 **eq_up**（過去 UP_MIN_DAYS 個交易日最低、出入金加回），⛔ 不是當下權益。
     """
     today = _d(today)
     lv = st.get("level") or 0
@@ -1049,7 +1193,7 @@ def upgrade_check(st, eq, eq_date, today, quality, retire, retire_err=None, to=N
     thr = lad[tgt - 1][0]
     res.update(lots=label(ladder_lots(tgt)), thr=thr, id="%s:%d>%d" % (today, lv, tgt))
     ok_eq = _num(eq) and eq >= thr
-    conds.append({"k": "eq", "name": "權益", "ok": bool(ok_eq), "eq": eq, "need": thr,
+    conds.append({"k": "eq", "name": EQ_UP_NAME, "ok": bool(ok_eq), "eq": eq, "need": thr,
                   "gap": (max(0, thr - eq) if _num(eq) else None)})
     errs = list(q.get("errors") or [])
     n_err = q.get("n_err") if _is_int(q.get("n_err")) else len(errs)
@@ -1083,7 +1227,7 @@ def upgrade_check(st, eq, eq_date, today, quality, retire, retire_err=None, to=N
     if not _num(eq):
         why.append("不知道權益（equity/ 沒有紀錄）")
     elif not ok_eq:
-        why.append("權益 %s 還沒到 %s 那一級的門檻 %s" % (format(int(eq), ","), res["lots"], format(int(thr), ",")))
+        why.append("%s %s 還沒到 %s 那一級的門檻 %s" % (EQ_UP_NAME, format(int(eq), ","), res["lots"], format(int(thr), ",")))
     if not conds[1]["ok"]:
         if n_err:
             why.append("執行品質沒過：最近 %s 筆期間有 %d 次下單錯誤" % (q.get("n"), n_err))
@@ -1170,14 +1314,15 @@ def _apply_precheck(st, offer_id, today):
     return None
 
 
-def apply_upgrade(offer_id, now=None, rows=None, ctx=None, path=None, by="you"):
+def apply_upgrade(offer_id, now=None, rows=None, ctx=None, path=None, by="you", closed=None):
     """
     ⭐ 畫面「兩段式確認」第二段之後呼叫的那一支（POST /api/lots/upgrade；撤回是 /api/lots/revoke）。⇒ (成功嗎, 一句話)。
     ⛔ 保險：
       ・只接受**現在建議的那一級**：`offer_id` 要等於狀態檔 `suggest.id`（「建議那天:從>到」）——
         建議以外的級、已經收回／不升的建議、建議之後級數變過、試車沒過就跳級 ⇒ 拒絕＋原因。
       ・已經確認過（有 pending）⇒ 拒絕（連按兩下不會升兩次）。
-      ・**當下重驗一次全部條件**：權益用 `rows` 最新那一列；品質／策略狀態用每日檢查存下來的那一份
+      ・**當下重驗一次全部條件**：權益用 `rows` 算 eq_up（⭐ 12-01 M1：過去 20 個交易日最低、出入金加回；
+        最後一列是 live ⇒ 接上券商現在那一份）；沒給 rows ⇒ 用建議存下來的那一個 eq_up；品質／策略狀態用每日檢查存下來的那一份
         （⭐ QA 建議：⛔ 不在這裡重算退休標準，那會讓主迴圈變慢；策略之後掉了由 _pending_guard 作廢）。
     ⭐⭐ 2026-10-21 老闆拍板：**確認後立刻生效**（取代「下一個交易日」與「生效前撤回」）：
        成功當下就把新的級寫進狀態檔（level／since／up_at＝今天、單條降級上限解除、本月最大 a＋b 跟著更新）。
@@ -1199,7 +1344,8 @@ def apply_upgrade(offer_id, now=None, rows=None, ctx=None, path=None, by="you"):
         used_cache = ctx is not None
     q, ret, rerr, _incs = _gather(ctx)          # ⛔ 鎖外面（有存好的那一份 ⇒ 不算任何東西）
     if rows is not None:
-        eq_d, eq = _latest_eq(rows)
+        eq_d, _eq_now = _latest_eq(rows)
+        eq = eq_up(rows, closed)                    # ⭐ M1：升級看 eq_up（⛔ 不是最新那一列）
     else:
         eq_d, eq = (st0.get("suggest") or {}).get("eq_date"), (st0.get("suggest") or {}).get("eq")
     with _LOCK:
@@ -1343,6 +1489,8 @@ def daily_check(rows, now=None, ctx=None, path=None, closed=None, busy=False):
             g = [] if busy else _pending_guard(st0, now, ctx, path)
             return {"ran": False, "events": g, "level": st0.get("level"), "err": None}
         q, ret, rerr, incs = _gather(ctx)          # ⛔ 鎖外面
+        # ⭐ 2026-12-01（M1）：升級看 eq_up（過去 UP_MIN_DAYS 個交易日最低、出入金加回）；⛔ 減級照舊看 eq（當天那一列）
+        equ = eq_up(rows, closed or None)
         # 試車那幾筆（⛔ 鎖外面讀帳本）：試車中 ⇒ 從開始那天；今天剛好轉正的試車 ⇒ 從生效那天
         tr0, p0 = _trial(st0), st0.get("pending") or {}
         t_start = tr0.get("start") if tr0["status"] == "on" else (
@@ -1409,9 +1557,9 @@ def daily_check(rows, now=None, ctx=None, path=None, closed=None, busy=False):
                     ev.append(_void_pending(st, why, today))
                 else:
                     st["pending"]["vchk"] = str(today)
-            # ⑦ 升級建議（每個交易日）
-            chk = upgrade_check(st, eq, d, today, q, ret, rerr)
-            st["conds"] = {"at": str(today), "eq": eq, "eq_date": d, "to": chk["to"], "kind": chk["kind"],
+            # ⑦ 升級建議（每個交易日）⭐ M1：看 eq_up
+            chk = upgrade_check(st, equ, d, today, q, ret, rerr)
+            st["conds"] = {"at": str(today), "eq": eq, "eq_up": equ, "eq_date": d, "to": chk["to"], "kind": chk["kind"],
                            "list": chk["conds"], "why": chk["why"], "ok": chk["ok"], "q_n": q.get("n"),
                            "q_need": q.get("need"), "q": _q_small(q),
                            "states": {lane: (ret or {}).get(lane) for lane in LANES}, "rerr": rerr}
@@ -1422,7 +1570,7 @@ def daily_check(rows, now=None, ctx=None, path=None, closed=None, busy=False):
                 same = active and sug.get("from") == chk["from"] and sug.get("to") == chk["to"] \
                     and sug.get("kind") == chk["kind"]
                 if chk["ok"] and same:
-                    st["suggest"] = dict(sug, conds=chk["conds"], eq=eq, eq_date=d, last_ok=str(today))
+                    st["suggest"] = dict(sug, conds=chk["conds"], eq=equ, eq_date=d, last_ok=str(today))
                 elif chk["ok"] and open_day:
                     st["suggest"] = dict(chk)
                     ev.append({"kind": "suggest", "ok": True, "to": chk["to"], "why": [],
@@ -1439,32 +1587,41 @@ def daily_check(rows, now=None, ctx=None, path=None, closed=None, busy=False):
             _log(e.get("kind"), dict(e, eq=eq, eq_date=d, by="auto"), now)
             if e.get("kind") not in ("suggest",):
                 print("[口數] " + str(e.get("msg")), flush=True)
-        ev += _auto_upgrade(now, rows=rows, ctx=ctx, path=path)
+        ev += _auto_upgrade(now, rows=rows, ctx=ctx, path=path, closed=closed or None)
         st1, _e1 = read_state(path)
         return {"ran": True, "events": ev, "level": (st1 if not _e1 else st).get("level"), "err": None}
     except Exception as e:                      # noqa: BLE001  ⛔ 這條執行緒不准死
         return {"ran": False, "events": [], "level": None, "err": "口數每日檢查出錯：%s" % str(e)[:120]}
 
 
-def live_check(eq, now=None, ctx=None, path=None, busy=False):
+def live_check(eq, now=None, ctx=None, path=None, busy=False, rows=None, live=None):
     """
     ⭐ 2026-11-02：入金不用等 14:00。券商**現在**的權益已經過下一級門檻 ⇒ 當場重算升級條件、夠了就出建議。
     daily_check 只吃 equity/ 每天那一列 ⇒ 下午入金要等到隔天收盤，畫面還一直寫舊權益。
     ⛔ 手上有部位不跑（權益含未實現損益）；建議出來 ⇒ AUTO_UPGRADE 開著就直接升（apply 一樣重驗）。
     ⛔ 不動 `checked`（減級、試車進度照舊走 daily_check）。⛔ 同一天同一級只算一次（退休標準約 2.5 秒 CPU）。
+    ⭐⭐ 2026-12-01（M1）：看的是 eq_up_live ＝ min（今天以前最近 19 個交易日列各自加回之後的出入金＋今天的出入金，現在的權益）。
+       `rows` ＝ equity/ 每天那幾列；`live` ＝ 券商現在那一份（shioaji 欄位：deposit_withdrawal、future_settle_profitloss…，
+       今天的出入金從它推，規則見 _live_dep）。⇒ 盤中暴漲 ⛔ 不升（過去 19 天最低拉住）；入金 ⇒ 每一天都加回、當場升得上去。
+       ⛔ 沒給 `rows` ⇒ 不跑（不知道過去 20 天 ⇒ 寧可等 14:00 的每日檢查，⛔ 不退回看當下權益）。
     ⇒ {"ran", "events", "err"}。⛔ 永遠不往外丟例外。
     """
     now = now or datetime.now()
     today = now.date()
     try:
-        if busy or not _num(eq):
+        if busy or not _num(eq) or rows is None:
             return {"ran": False, "events": [], "err": None}
         st0, err = read_state(path)
         if err:
             return {"ran": False, "events": [], "err": err}
-        tgt, kind = _target(st0, eq)
+        lr = goal.live_row(live, today) if goal is not None else {"date": str(today)}
+        lr["equity"] = float(eq)
+        equ = eq_up_live(rows, lr)
+        if not _num(equ):
+            return {"ran": False, "events": [], "err": None}
+        tgt, kind = _target(st0, equ)
         if st0.get("pending") or kind not in ("trial", "jump") or not _is_int(tgt) \
-                or eq < _ladder()[tgt - 1][0]:
+                or equ < _ladder()[tgt - 1][0]:
             return {"ran": False, "events": [], "err": None}
         sug = st0.get("suggest") or {}
         if sug.get("ok") and not sug.get("withdrawn") and not sug.get("confirmed") \
@@ -1480,8 +1637,8 @@ def live_check(eq, now=None, ctx=None, path=None, busy=False):
                 return {"ran": False, "events": [], "err": err}
             if st.get("pending"):
                 return {"ran": False, "events": [], "err": None}
-            chk = upgrade_check(st, eq, str(today), today, q, ret, rerr)
-            st["conds"] = {"at": str(today), "eq": eq, "eq_date": str(today), "to": chk["to"], "kind": chk["kind"],
+            chk = upgrade_check(st, equ, str(today), today, q, ret, rerr)
+            st["conds"] = {"at": str(today), "eq": eq, "eq_up": equ, "eq_date": str(today), "to": chk["to"], "kind": chk["kind"],
                            "list": chk["conds"], "why": chk["why"], "ok": chk["ok"], "q_n": q.get("n"),
                            "q_need": q.get("need"), "q": _q_small(q),
                            "states": {lane: (ret or {}).get(lane) for lane in LANES}, "rerr": rerr,
@@ -1494,14 +1651,14 @@ def live_check(eq, now=None, ctx=None, path=None, busy=False):
                                chk["lots"], "（試車）" if chk["kind"] == "trial" else "")})
             _write_state(st, path)
         for e in ev:
-            _log(e.get("kind"), dict(e, eq=eq, eq_date=str(today), by="auto"), now)
-        ev += _auto_upgrade(now, ctx=ctx, path=path)
+            _log(e.get("kind"), dict(e, eq=eq, eq_up=equ, eq_date=str(today), by="auto"), now)
+        ev += _auto_upgrade(now, ctx=ctx, path=path)       # rows 不給 ⇒ apply 用建議存下來的 eq_up（剛剛才算的）
         return {"ran": True, "events": ev, "err": None}
     except Exception as e:                      # noqa: BLE001  ⛔ 這條執行緒不准死
         return {"ran": False, "events": [], "err": "口數即時檢查出錯：%s" % str(e)[:120]}
 
 
-def _auto_upgrade(now, rows=None, ctx=None, path=None):
+def _auto_upgrade(now, rows=None, ctx=None, path=None, closed=None):
     """
     ⭐ 2026-11-17（AUTO_UPGRADE）：狀態檔裡有「可以升、還沒確認、沒收回」的建議 ⇒ 直接照 apply_upgrade 生效。
     ⇒ [事件]（成功一則 kind="upgrade_auto"，面板拿去推播手機；條件重驗沒過 ⇒ 不升、建議留著，下次再試）。
@@ -1516,7 +1673,7 @@ def _auto_upgrade(now, rows=None, ctx=None, path=None):
         sug = st.get("suggest") or {}
         if st.get("pending") or not sug.get("ok") or sug.get("withdrawn") or sug.get("confirmed"):
             return []
-        ok, msg = apply_upgrade(sug.get("id"), now=now, rows=rows, ctx=ctx, path=path, by="auto")
+        ok, msg = apply_upgrade(sug.get("id"), now=now, rows=rows, ctx=ctx, path=path, by="auto", closed=closed)
         print("[口數] " + ("" if ok else "自動升級沒成功：") + msg, flush=True)
         if not ok:
             return []
@@ -1780,27 +1937,34 @@ def _strip(s):
     return re.sub(r"<[^>]+>", "", str(s or ""))
 
 
-def panel(now=None, eq=None, lot1=None, E=None):
+def panel(now=None, eq=None, lot1=None, E=None, eq_up=None):
     """
     【自動下單】口數卡／頂部金條／分頁小金點／藥丸／今天兩張卡／【帳戶】那一行／手機 要的整份（LOTS-UI-SPEC §5）。
     `eq`＝券商現在的權益（沒有 ⇒ 用條件存下來的那一個）；`lot1`＝一口原始保證金（面板學到的；⛔ 不寫死）；
     `E`＝今晚那一晚（沒給 ⇒ 今天）。⛔ 讀不到狀態 ⇒ ok=False＋一句話（照實講：讀不到的時候照 1＋1 送）。
+    `eq_up`＝升級看的權益（⭐ 12-01 M1；面板用 eq_up_live 現算）；沒給 ⇒ 用上次檢查存下來的那一個（⛔ 不退回當下權益）。
     ⛔ 永遠不往外丟例外（這一份跟著 /api/fire/state 端出去，⛔ 不可以把整份帶掉）。
     """
     now = now or datetime.now()
     today = now.date()
     try:
-        return _panel(now, today, eq, lot1, E)
+        return _panel(now, today, eq, lot1, E, eq_up)
     except Exception as e:                      # noqa: BLE001
         return {"ok": False, "err": "讀不到口數狀態（%s）—— 讀不到的時候照 1＋1 送" % str(e)[:80],
                 "dot": False, "alarm": [],
                 "phone": {"label": "1＋1", "line": "讀不到口數狀態，照 1＋1 送", "att": False, "warn": None}}
 
 
-def _panel(now, today, eq, lot1, E):
+def _panel(now, today, eq, lot1, E, eq_up=None):
     V = view(now=now, E=E, eq=eq)
     st, serr = read_state()
     out = dict(V)
+    # ⭐ 2026-12-01（M1）：升級看的權益（下一級還差多少、「權益到了」、權益那一條）一律用 eq_up；
+    #    進度條、退級線照舊看當下權益（減級沒動）。
+    if not _num(eq_up):
+        eq_up = next((c.get("eq") for c in (V.get("conds") or []) if c.get("k") == "eq"), None)
+    equ = eq_up if _num(eq_up) else None
+    out["eq_up"] = equ
     if serr:
         out["ok"], out["err"] = False, "讀不到口數狀態（%s）—— 讀不到的時候照 1＋1 送" % serr
     lad = _ladder()
@@ -1823,8 +1987,8 @@ def _panel(now, today, eq, lot1, E):
     if nto is not None:
         ab = ladder_lots(nto)
         nxt = {"lvl": nto, "eq": lad[nto - 1][0], "a": ab[0], "b": ab[1], "label": label(ab)}
-        if _num(V.get("eq")):
-            nxt["gap"] = max(0, nxt["eq"] - V["eq"])
+        if _num(equ):
+            nxt["gap"] = max(0, nxt["eq"] - equ)
     out["next"] = nxt
     out["prev_eq"] = lad[lv - 1][0] if (lv >= 2 and lad) else 0
     # 進度條（⛔ 前端不自己算百分比、不自己換成「萬」）
@@ -1876,17 +2040,19 @@ def _panel(now, today, eq, lot1, E):
             dtxt(tr.get("passed_at"), False) if tr.get("passed_at") else "—")
     out["trial"] = trial
     # 條件（句子）
-    # ⭐ 2026-11-02：權益那一條照券商現在的數字畫（⛔ 不准跟右上角兩個數字）
-    src = [dict(c, eq=eq, ok=eq >= c["need"], gap=max(0, c["need"] - eq))
-           if (c.get("k") == "eq" and _num(eq) and _num(c.get("need"))) else c for c in (V.get("conds") or [])]
+    # ⭐ 2026-11-02：權益那一條照現在的數字畫（⛔ 不准用上次檢查的舊數字）
+    # ⭐ 2026-12-01（M1）：那一條改畫 eq_up（名字「權益（20 天最低）」；舊存檔的名字一併換掉）
+    src = [(dict(c, name=EQ_UP_NAME, eq=equ, ok=equ >= c["need"], gap=max(0, c["need"] - equ))
+            if (_num(equ) and _num(c.get("need"))) else dict(c, name=EQ_UP_NAME))
+           if c.get("k") == "eq" else c for c in (V.get("conds") or [])]
     L = [{"k": c.get("k"), "name": c.get("name"), "ok": c.get("ok"), "html": _cond_html(c)} for c in src]
     out["conds"] = L
     out["conds_note"] = None if any(c["k"] != "ops" for c in L) else "升級條件還沒算過（面板每個交易日 14:00 收盤後算一次）"
     offer, pend, notice = V.get("offer"), V.get("pending"), V.get("notice")
     out["conds_open"] = bool(offer or notice or any(c["ok"] is False and c["k"] != "eq" for c in L))
     bad = [c["name"] for c in L if c["ok"] is False and c["k"] != "eq"]
-    # 一句結論
-    eqv = V.get("eq")
+    # 一句結論（⭐ M1：「權益到了沒」看 eq_up）
+    eqv = equ
     is_trial = bool(offer and offer.get("kind") == "trial")
     if pend:
         vd = {"kind": "pending", "title": "已確認：%s日盤起改成 %s%s" % (
@@ -2069,9 +2235,9 @@ def _panel(now, today, eq, lot1, E):
     out["hist"] = [dict(h, date_txt=dtxt(h.get("date"), False), who=("你按的" if h.get("by") == "you" else "自動"))
                    for h in (V.get("hist") or [])]
     out["rule_foot"] = ("每個交易日收盤後檢查；升級要你按確認才生效。先在 1＋1 試車 2＋1：有 %d 筆 2 口以上的真單、"
-                        "沒有下單錯誤、%s ≤ %g 點就算通過；通過之後權益撐得到哪一級就直接建議跳到哪一級。"
+                        "沒有下單錯誤、%s ≤ %g 點就算通過；通過之後%s撐得到哪一級就直接建議跳到哪一級。"
                         "減級是自動的（權益低於這一級門檻的 85%%，隔天就退）。"
-                        "⛔ 不看最近賺不賺。" % (TRIAL_N, _tslip(), SLIP_MAX))
+                        "⛔ 不看最近賺不賺。" % (TRIAL_N, _tslip(), SLIP_MAX, EQ_UP_NAME))
     return out
 
 
@@ -2136,9 +2302,11 @@ def _phone_short(today, vd, pend, offer, notice, nxt, tr, trial, L, st, ab, is_t
         bad = [_COND_PLAIN.get(c.get("k"), c.get("name")) for c in L if c.get("ok") is False and c.get("k") not in ("eq", "ops")]
         return "先不升：" + ("、".join(x for x in bad if x) or "條件還沒過")
     if nxt:
-        what = ("試車 2＋1" if tr.get("status") != "passed" else "升到 %s" % nxt["label"])
+        what = ("試車 2＋1" if tr.get("status") != "passed" else "升 %s" % nxt["label"])
         gap = nxt.get("gap")
-        return "權益到 %s可以%s" % (wan(nxt["eq"]), what) + (("（還差 %s）" % wan(gap)) if _num(gap) and gap > 0 else "")
+        # ⭐ 12-01（M1）：差多少是看 20 天最低（⛔ 只寫「權益」會跟手機上現在的權益對不起來；≤ 30 字 ⇒ 「可以升到」縮成「可升」）
+        return "%d 天最低到 %s可%s" % (UP_MIN_DAYS, wan(nxt["eq"]), what) + (
+            ("（還差 %s）" % wan(gap)) if _num(gap) and gap > 0 else "")
     return None
 
 
@@ -2177,6 +2345,8 @@ def goal_overlay(G, P):
     lvrow = max(1, lv)
     offer, pend, nxt = P.get("offer"), P.get("pending"), P.get("next")
     eq = G.get("eq")
+    # ⭐ 2026-12-01（M1）：「權益夠不夠下一級」看 eq_up（panel 那一份）；沒有 ⇒ 照舊看當下權益
+    up = P.get("eq_up") if _num(P.get("eq_up")) else eq
     steps = []
     for s in G.get("steps") or []:
         s = dict(s)
@@ -2188,7 +2358,7 @@ def goal_overlay(G, P):
             state, txt = "pending", "已確認・%s 起" % dtxt(pend["eff"], False)
         elif offer and j == offer["to"]["lvl"]:
             state, txt = "wait", "權益到了・等你確認"
-        elif nxt and j == nxt["lvl"] and _num(eq) and eq >= s.get("eq", float("inf")):
+        elif nxt and j == nxt["lvl"] and _num(up) and up >= s.get("eq", float("inf")):
             state, txt = "blocked", "權益到了・條件沒過"
         s.update(state=state, state_txt=txt, now=(j == lvrow))
         steps.append(s)
@@ -2196,8 +2366,8 @@ def goal_overlay(G, P):
     G["lvl"] = lv
     G["lots"] = run.get("label")
     tier = ("在跑起始級 %s" % run.get("label")) if lv <= 1 else ("在跑第 %d 級（%s 口）" % (lv, run.get("label")))
-    if nxt and _num(eq):
-        if eq >= nxt["eq"]:
+    if nxt and _num(eq) and _num(up):
+        if up >= nxt["eq"]:
             if pend:
                 more = "你已確認，%s 起升級。" % dtxt(pend["eff"], False)
             elif offer:
@@ -2211,9 +2381,12 @@ def goal_overlay(G, P):
                     more = "但卡在%s，%s再檢查。" % ("、".join("「%s」" % x for x in bad) or "條件",
                                                (P.get("check") or {}).get("next_txt") or "下一個交易日")
             G["pos"] = "現在 %s 元，%s。權益已經夠「%s・%s」，%s" % (_money(eq), tier, wan(nxt["eq"]), nxt["label"], more)
+        elif up < eq - 0.5:
+            G["pos"] = "現在 %s 元，%s。離下一級「%s・%s」：%s %s 元，還差 %s 元。" % (
+                _money(eq), tier, wan(nxt["eq"]), nxt["label"], EQ_UP_NAME, _money(up), _money(nxt["eq"] - up))
         else:
             G["pos"] = "現在 %s 元，%s。離下一級「%s・%s」還差 %s 元。" % (
-                _money(eq), tier, wan(nxt["eq"]), nxt["label"], _money(nxt["eq"] - eq))
+                _money(eq), tier, wan(nxt["eq"]), nxt["label"], _money(nxt["eq"] - up))
     elif _num(eq):
         G["pos"] = "現在 %s 元，%s，已經到最後一級 —— 50 萬以上要再用同一把尺往上算。" % (_money(eq), tier)
     G["lots_line"] = P.get("lots_line")

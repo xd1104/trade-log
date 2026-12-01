@@ -298,7 +298,7 @@ s_pend = lots._phone_short(_today, {"kind": "pending"}, {"eff": "2026-10-21", "t
                            None, {}, {}, [], {}, (1, 1), False)
 s_blk = lots._phone_short(_today, {"kind": "blocked"}, None, None, None, {"eq": 100000, "label": "2＋1"}, {}, {},
                           [{"k": "slip", "ok": False, "name": "滑價"}, {"k": "eq", "ok": True}], {}, (1, 1), False)
-say(s_far == "權益到 10 萬可以試車 2＋1（還差 4.6 萬）", "  升級：離下一級還遠", s_far)
+say(s_far == "20 天最低到 10 萬可試車 2＋1（還差 4.6 萬）", "  升級：離下一級還遠", s_far)
 say(s_pause.startswith("升級暫停到明年 4/19"), "  升級：暫停中（跨年寫「明年」）", s_pause)
 say(s_pend == "10/21 起改 2＋1（試車）", "  升級：已確認還沒生效", s_pend)
 say(s_blk == "先不升：成交價差太多", "  升級：條件卡住（⛔ 不寫「滑價」）", s_blk)
