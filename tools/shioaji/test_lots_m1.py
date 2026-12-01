@@ -404,6 +404,29 @@ chk("  （_live_dep：正的出入金欄沒有時間 ⇒ 0；負的照用）",
     (lots._live_dep(None, {"deposit": 5000.0}), lots._live_dep(None, {"deposit": -5000.0}),
      lots._live_dep(None, {"deposit": 5000.0, "at": "10:00:00"})), (0.0, -5000.0, 5000.0))
 
+print("\n=== ⑩ PM 12-01：畫面顯示與升級判斷分開（晚上畫面＝每日檢查那個數，不跳）===")
+# 11-06 那種大賺日：今天那列日盤賺 10 萬（DAYR：前 19 天 30 萬、今天 39.92 萬）
+dv = lots.eq_up(DAYR)
+for nm, sp in (("已實現還是今天的（照日曆）", 100000.0), ("已換成下一個交易日（已實現 0）", 0.0)):
+    LV = dict(snap, settle_pl=sp, fee=(500.0 if sp else 0.0), tax=(300.0 if sp else 0.0), at="21:34:05", live=True)
+    chk("  大賺日 21:34、%s ⇒ 畫面＝每日檢查（30 萬）" % nm, lots.eq_up_display(DAYR + [LV]), dv)
+    chk("  （升級判斷照舊保守：%s）" % nm, lots.eq_up(DAYR + [LV]) <= dv, True)
+LV = dict(snap, settle_pl=0.0, fee=0.0, tax=0.0, at="21:34:05", live=True)
+chk("  晚上券商寫了出金 3 萬 ⇒ 畫面扣（27 萬）",
+    lots.eq_up_display(DAYR + [dict(LV, equity=369200.0, deposit=-30000.0)]), dv - 30000.0)
+chk("  晚上券商寫了入金 5 萬 ⇒ 畫面不加（等隔天）",
+    lots.eq_up_display(DAYR + [dict(LV, equity=449200.0, deposit=50000.0)]), dv)
+chk("  拿不到時間 ⇒ 一樣是每日檢查那個數", lots.eq_up_display(DAYR + [{k: v for k, v in LV.items() if k != "at"}]), dv)
+# 像 11-20：今天那列已經記了出金 −3,000，晚上券商那一欄不管歸零還是還在 ⇒ 不重複扣
+for dep in (0.0, -3000.0):
+    LB = {"date": B20[-1], "equity": 457000.0, "deposit": dep, "settle_pl": 0.0, "at": "21:34:05", "live": True}
+    chk("  今天那列已記出金、晚上那一欄 %s ⇒ 畫面＝每日檢查 44.8 萬（不重複扣）" % dep,
+        lots.eq_up_display(RB + [LB]), 448000.0)
+# 15:00 前 ⇒ 跟升級判斷同一個即時算法
+L14 = dict(snap, equity=449200.0, deposit=50000.0, at="14:30:00", live=True)
+chk("  14:30 問的 ⇒ 即時算法（同一天入金 5 萬加回 ⇒ 35 萬）", lots.eq_up_display(DAYR + [L14]), 350000.0)
+chk("  沒有券商那一列 ⇒ 每日檢查那個數", lots.eq_up_display(DAYR), dv)
+
 chk("⛔ 沒碰到真的狀態檔路徑", (lots.LEVEL_FILE != REAL_LEVEL, lots.LOG_DIR != REAL_LOG), (True, True))
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n總結：" + ("全部通過 ✅" if not FAIL else "⛔ 有 %d 項沒過" % FAIL))

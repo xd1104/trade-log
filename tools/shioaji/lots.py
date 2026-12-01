@@ -959,6 +959,31 @@ def eq_up(rows, closed=None, n=None):
     return min(vals) if vals else None
 
 
+def eq_up_display(rows, closed=None, n=None):
+    """
+    ⭐ 畫面用的 eq_up（PM 12-01：畫面顯示與升級判斷分開；⛔ 升級判斷一律用 eq_up／eq_up_live，不用這支）。
+    `rows` ＝ 面板 _lots_rows_now 那一份（equity/ 每天那幾列，最後可能接上券商現在那一列 `live`）。
+    ・沒有現在那一列 ⇒ 每日檢查那個數（eq_up(rows)）。
+    ・現在那一列是 15:00 前問的 ⇒ 跟升級判斷同一個即時算法（eq_up_live）。
+    ・15:00 以後問的、或拿不到時間 ⇒ **每日檢查那個數**（equity/ 那幾列算的，＝ 14:00 每日檢查的 eq_up），
+      只再扣掉之後券商**明確寫出來**的出金（出入金欄比最後一列多出來的負數）；⛔ 不推已實現、⛔ 不加入金
+      （升級判斷那邊「兩種假設取小的」會讓大賺日晚上的數字掉一大截，老闆看到會亂跳）。
+    """
+    raw = [r for r in (rows or []) if isinstance(r, dict)]
+    if not raw or not raw[-1].get("live"):
+        return eq_up(raw, closed, n)
+    lr, base = raw[-1], raw[:-1]
+    at = str(lr.get("at") or "")
+    if at and at < "15:00":
+        return eq_up_live(base, lr, closed, n)
+    v = eq_up(base, closed, n)
+    if v is None:
+        return eq_up_live(base, lr, closed, n)
+    rs = _eq_rows(base)
+    extra = (_f(lr.get("deposit")) or 0.0) - ((_f(rs[-1].get("deposit")) or 0.0) if rs else 0.0)
+    return v + extra if extra < -0.5 else v
+
+
 def _gather(ctx):
     """升級條件要的三樣東西 ⇒ (quality, retire, retire_err, incidents)。`ctx` 有給（測試）就用它的。"""
     ctx = ctx or {}

@@ -3482,10 +3482,10 @@ def lots_panel_now(now=None):
         eq = m.get("equity_amount") if isinstance(m.get("equity_amount"), (int, float)) else None
         lot1 = _lot1()[0]
         E = night_fire.evening_of(now) or now.date()
-        # ⭐ 2026-12-01（M1）：升級看的權益＝過去 20 個交易日最低（出入金加回）⇒ 跟 live_check 同一支現算
+        # ⭐ 2026-12-01（M1）：升級看的權益＝過去 20 個交易日最低（出入金加回）⇒ 畫面用 lots.eq_up_display（15:00 前跟 live_check 同一個即時算法；之後＝每日檢查那個數）
         # ⭐ 品管 r1：問不到券商（eq 是 None）也用 equity/ 每天那幾列算（_lots_rows_now 只在有券商數字時才接上現在那一列）
         try:
-            equ = lots.eq_up(_lots_rows_now(now))
+            equ = lots.eq_up_display(_lots_rows_now(now))     # ⭐ 畫面用（晚上＝每日檢查那個數，不跳）；升級判斷不用這支
         except Exception:                      # noqa: BLE001  ⛔ 算不出來 ⇒ panel 用上次檢查存的 conds.eq_up
             equ = None
         P = lots.panel(now=now, eq=eq, lot1=lot1, E=E, eq_up=equ)
