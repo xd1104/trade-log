@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-把【模擬】推導出來的三條（夜盤跟勢只做多／夜盤聯軍／聯軍留倉）**往回補**（2026-09-23 深夜加）。
+把【模擬】推導出來的線（`sim_lanes.DERIVED_LANES`：夜盤聯軍／跟勢大波動晚／夜盤量放大）**往回補**（2026-09-23 深夜加；2026-12-02 加夜盤量放大）。
 
     python backfill_derived.py [--from 2024-08-01] [--dry]
 
-⛔ 不連永豐、不連任何外部行情：只讀本機 `tmf_1min.csv` 與 `sim_lanes/` 裡本尊（夜盤跟勢、台積電快攻、多方聯軍）的定論。
+⛔ 不連永豐、不連任何外部行情：只讀本機 `tmf_1min.csv`（價與量）與 `sim_lanes/` 裡本尊（夜盤順勢、夜盤跟勢、台積電快攻）的定論。
 ⛔ 規則走 `sim_lanes.DERIVED_EVAL` 正本（⛔ 這支不自己算一份）。
 ⚠️ 本尊那一晚／那一天沒有定論 ⇒ 這三條也算不出來（照實計數，⛔ 不猜）。
 """
@@ -74,7 +74,7 @@ def main():
     # 並排：每月點數（同一段日子）
     print("\n【同一段日子的每月點數】")
     months = sorted({d[:7] for (ln, d) in rows if ln == "trend"})
-    for lane in ("union", "trend", "tsm") + S.DERIVED_LANES:
+    for lane in ("union", "night", "trend", "tsm") + S.DERIVED_LANES:
         v = [r["points"] for (ln, d), r in rows.items()
              if ln == lane and d[:7] in months and isinstance(r.get("points"), (int, float))]
         print("  %-10s 做了 %3d 筆、每月 %+6.0f" % (S.LANE_NAME[lane], len(v), sum(v) / max(len(months), 1)))

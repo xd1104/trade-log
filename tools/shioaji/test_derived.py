@@ -155,7 +155,9 @@ say(S.hold_eval(E, half, union("收盤"), None).get("pending"), "  夜盤資料�
 chk("  沒有夜盤跟勢那晚 ⇒ trend_lost 是 None", S.hold_eval(E, FLAT, union("收盤"), trend("不做"))["trend_lost"], None)
 
 print("\n=== ④ 背景一輪與回填走同一支正本 ===")
-rows = {("trend", str(E)): trend("不做"), ("tsm", str(E)): tsm("做多", 200.0), ("union", str(E)): union("收盤")}
+# ⭐ 2026-12-02 多一條夜盤量放大（nvol，讀夜盤順勢那一列）⇒ 給一列夜盤順勢「不做」，它落地成不做（細節在 test_nvol.py）
+rows = {("trend", str(E)): trend("不做"), ("tsm", str(E)): tsm("做多", 200.0), ("union", str(E)): union("收盤"),
+        ("night", str(E)): {"lane": "night", "date": str(E), "decision": "不做", "why": "flat", "reason": "假的"}}
 S._NIGHT_API[E] = up
 S.night_evenings = lambda now: [E]
 S._step_derived(datetime(2026, 6, 11, 6, 0), rows)

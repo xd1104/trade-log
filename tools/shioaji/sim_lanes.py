@@ -68,7 +68,7 @@ FAST_HIST = HERE / "fast_hist.jsonl"  # ⛔ 唯讀（真單在用的那一份，
 MIN1_CSV = HERE / "tmf_1min.csv"      # ⛔ 唯讀（夜盤 1 分 K 先看本機，缺的才跟永豐要）
 
 LANES = ("fast", "fast11", "hmq", "rev", "orb", "union", "night", "tsm", "trend",
-         "nunion", "tvol")
+         "nunion", "tvol", "nvol")
 # ⛔ 已下架的線：檔案裡的舊列**照樣讀得進來**（不算壞資料、不做資料遷移），但畫面不顯示、⛔ 也不准再寫。
 #    usml（美股開盤模型）2026-09-22 晚下架：SPY 時間標記偷看未來 5 分鐘，策略不成立
 #    （tick-research/night_ml_CORRECTION_2026-09-22.md）。
@@ -93,8 +93,12 @@ RETIRED_LANES = ("usml", "hold", "tlong")
 #    ⭐ 2026-09-30 聯軍留倉（hold）、夜盤跟勢只做多（tlong）下架（見上面 RETIRED_LANES）。
 #    ⭐ 2026-09-30 台積電快攻（tsm）**只從畫面拿掉、背景照算**：它跟夜盤跟勢是同一個機制（美股開盤延續）、單獨只有一半
 #       （night_review_2026-09-30.md）；但夜盤聯軍（nunion）要讀它的定論、【健檢】與【自動下單】也還認得它 ⇒ ⛔ 不准移出 LANES。
-SHOWN_LANES = ("union", "trend", "nunion", "tvol")
-DERIVED_LANES = ("nunion", "tvol")
+#    ⭐ 2026-12-02 Benson 要求台積電快攻**重新顯示**（「這兩條你放進面板的模擬讓我看看」）：研究組 12-02 重判它過了
+#       「進模擬寬標準」（tick-research/rejudge_results_2026-12-02.md 的 E7）⇒ 放回 SHOWN_LANES；背景本來就照算，資料不用補。
+#    ⭐ 2026-12-02 同一句交辦：加「夜盤量放大」（nvol）＝夜盤順勢只在美股開盤 5 分鐘量 ≥ 近 20 晚平均 1.5 倍的晚上做、框 ±1.5%
+#       （同一份研究的 E6，腳本 tick-research/scripts/rejudge_night.py --fix-open）。⛔ 前瞻考試，不會下單。
+SHOWN_LANES = ("union", "tsm", "trend", "nunion", "tvol", "nvol")
+DERIVED_LANES = ("nunion", "tvol", "nvol")
 # 逐筆那六條：同一天只讀一次 tick_hist、也只算一次 day_pack（⛔ 不要一條算一次）
 TICK_LANES = ("fast", "fast11", "hmq", "rev", "orb", "union")
 # ⛔ 2026-09-16 Benson 定名：**面板文字一律用這些名字**。
@@ -103,18 +107,20 @@ LANE_NAME = {"fast": "快攻", "fast11": "早收", "hmq": "回馬槍", "rev": "�
              "orb": "開箱", "union": "多方聯軍", "night": "夜盤順勢",
              "tsm": "台積電快攻", "trend": "夜盤跟勢",
              "tlong": "夜盤跟勢只做多", "nunion": "夜盤聯軍", "hold": "聯軍留倉",
-             "tvol": "跟勢大波動晚"}
+             "tvol": "跟勢大波動晚", "nvol": "夜盤量放大"}
 SRC_NAME = {"fast": "逐筆", "fast11": "逐筆", "hmq": "逐筆", "rev": "逐筆",
             "orb": "逐筆", "union": "逐筆", "night": "1 分 K", "tsm": "1 分 K ＋ 台積電 ADR",
             "trend": "1 分 K", "tlong": "1 分 K", "nunion": "1 分 K ＋ 台積電 ADR",
-            "hold": "逐筆 ＋ 夜盤 1 分 K", "tvol": "1 分 K"}
+            "hold": "逐筆 ＋ 夜盤 1 分 K", "tvol": "1 分 K", "nvol": "1 分 K"}
 # ⭐ 2026-09-30 Benson：「模擬分頁分成日盤跟夜盤兩頁，我想分開看」⇒ 每條線屬於哪一盤由**後端**決定
 #    （跟條數、順序一樣，⛔ 前端不寫死 lane）。以**進場**那一盤算（下架的聯軍留倉當時算日盤）。
 #    ⚠️ 值刻意用中文「日盤／夜盤」：用 "night" 會跟 lane key「夜盤順勢」撞名，
 #       前端一寫 'night' 就踩到「前端不寫死 lane key」那道守衛（test_sim_lanes ⑦，第一版就踩到）。
 LANE_SESS = {"fast": "日盤", "fast11": "日盤", "hmq": "日盤", "rev": "日盤", "orb": "日盤", "union": "日盤",
              "night": "夜盤", "tsm": "夜盤", "trend": "夜盤", "nunion": "夜盤",
-             "tvol": "夜盤"}
+             "tvol": "夜盤", "nvol": "夜盤"}
+# ⭐ 畫夜盤那張圖的線（點一天看圖用）。⛔ 新的夜盤線要加在這裡，不然會被畫成日盤圖。
+NIGHT_CHART_LANES = ("night", "tsm", "trend", "tlong", "nunion", "tvol", "nvol")
 HOLD_SPREAD = 1.0          # 聯軍留倉：夜盤那段用 1 分 K 收盤出場 ⇒ 多扣 1 點價差（日盤那段逐筆已經含買賣價）
 
 # ── 台積電快攻（2026-09-22 晚加；**前瞻考試**用，⛔ 不是可以上真單的結論）
@@ -1216,6 +1222,111 @@ def tvol_eval(E, trend_row, ranges=None):
                      {"trend_points": trend_row.get("points"), "vol_fc": round(f, 2)})
 
 
+# ── nvol 夜盤量放大（2026-12-02，研究 tick-research/rejudge_results_2026-12-02.md 的 E6，
+#    腳本 tick-research/scripts/rejudge_night.py --fix-open；⛔ 參數照研究、不改）。
+#    方向與進場 ＝ 夜盤順勢（night）那一列（⛔ 不重算方向）；night 不做 ⇒ 這條也不做。
+#    量濾網：fvol(E) ＝ 標籤 (T, T+5] 那 5 根 1 分 K 的量加總（要 5 根都在，不齊 ⇒ 那晚不進歷史、當晚不做）；
+#           量比 ＝ fvol(E) ÷ E 以前最近 20 個「有齊」晚上的 fvol 平均（⛔ 只用 E 以前）；不到 20 晚 ⇒ 不做；≥ 1.5 才做。
+#    停利停損 ±1.5%×進場價（同寬，同一分鐘兩邊都碰算停損，`_walk_bracket`），沒碰到 04:58 平；成本 ＝ 夜盤順勢同一把。
+#    ⚠️ 已知跟研究的口徑差：研究 2024-07 以前用大台量、停損多扣 3.5 點滑價、跳空用開盤價成交、排除 3 個鎖死日；
+#       這裡只有本機微台 1 分 K（tmf_1min.csv）、停損就用停損價。
+NVOL_MIN_N = 20
+NVOL_THR = 1.5
+NVOL_TPSL_FRAC = 0.015
+_NV = {"key": None, "v": {}}
+
+
+def night_fvols():
+    """
+    本機 1 分 K 每一晚（開盤那天 E）美股開盤後 5 分鐘的量加總。⛔ 唯讀；依 mtime 快取。
+    ⇒ {E: 量}；那 5 根不齊（或量是空的）⇒ {E: None}。
+    ⚠️ E 不在裡面 ＝ 本機 csv 還沒追到那晚 T+5 之後（⇒ 呼叫端 pending，⛔ 不是不做）。
+    """
+    f = MIN1_CSV
+    if not f.exists():
+        return {}
+    st_ = f.stat()
+    key = (st_.st_mtime_ns, st_.st_size)
+    if _NV["key"] == key:
+        return _NV["v"]
+    px = pd.read_csv(f, usecols=["ts", "Volume"])
+    ts = pd.to_datetime(px["ts"])
+    last = ts.max()
+    mi = (ts.dt.hour * 60 + ts.dt.minute).to_numpy(np.int64)
+    m = (mi >= 21 * 60 + 31) & (mi <= 22 * 60 + 35)        # 夏令 21:31~21:35、冬令 22:31~22:35 都在裡面
+    sub = pd.DataFrame({"d": ts[m].dt.date.to_numpy(), "mi": mi[m], "v": px["Volume"].to_numpy(float)[m]})
+    out = {}
+    for E, g in sub.groupby("d"):
+        if E.weekday() > 4:
+            continue
+        T = us_open_min(E)
+        w = g[(g["mi"] > T) & (g["mi"] <= T + NIGHT_WAIT_MIN)].drop_duplicates("mi")
+        done = last >= pd.Timestamp(E) + pd.Timedelta(minutes=T + NIGHT_WAIT_MIN)
+        if len(w) == NIGHT_WAIT_MIN and not w["v"].isna().any():
+            out[E] = float(w["v"].sum())
+        elif done:
+            out[E] = None
+    _NV.update(key=key, v=out)
+    return out
+
+
+def nvol_eval(E, night_row, bars, fvols=None):
+    """一晚的「夜盤量放大」⇒ 定論那一列或 `_pending(...)`。night_row＝夜盤順勢那晚的定論。"""
+    E = E if isinstance(E, date) else date.fromisoformat(str(E))
+    if night_row is None:
+        return _pending("wait_night", "夜盤順勢那一晚還沒有定論")
+    if night_row["decision"] == "不做":
+        return _none_row("nvol", E, "night_none", "夜盤順勢這晚不做：%s" % (night_row.get("reason") or ""))
+    fv = night_fvols() if fvols is None else fvols
+    if E not in fv:
+        return _pending("no_vol", "本機 1 分 K 還沒有這一晚美股開盤那 5 分鐘的量（還沒追到或資料有洞）")
+    base = {"night_points": night_row.get("points")}
+    v = fv[E]
+    if v is None:
+        return _none_row("nvol", E, "few_first", "美股開盤那 5 分鐘的 1 分 K 不齊（要 5 根）⇒ 不做", base)
+    past = [fv[d] for d in sorted(fv) if d < E and fv[d] is not None][-NVOL_MIN_N:]
+    if len(past) < NVOL_MIN_N:
+        return _none_row("nvol", E, "no_hist", "前面不到 %d 晚有齊的開盤量（%d 晚）⇒ 不做" % (NVOL_MIN_N, len(past)), base)
+    avg = float(np.mean(past))
+    if avg <= 0:
+        return _none_row("nvol", E, "no_hist", "前 %d 晚的開盤量平均是 0 ⇒ 不做" % NVOL_MIN_N, base)
+    rv = v / avg
+    base.update({"fvol": v, "fvol_avg": round(avg, 1), "rvol": round(rv, 2)})
+    if rv < NVOL_THR:
+        return _none_row("nvol", E, "low_vol", "開盤 5 分鐘量是近 %d 晚平均的 %.2f 倍（< %g）⇒ 不做"
+                         % (NVOL_MIN_N, rv, NVOL_THR), base)
+    mm, H, L, C = night_frame(bars, E)
+    if not len(mm) or not night_complete(mm):
+        return _pending("incomplete", "1 分 K 還沒到齊")
+    T = us_open_min(E)
+    first = np.nonzero((mm > T) & (mm <= T + NIGHT_WAIT_MIN))[0]
+    if not len(first):
+        return _pending("no_entry", "1 分 K 裡找不到 %s 那段（跟夜盤順勢那一列對不上）" % _hm(T + NIGHT_WAIT_MIN))
+    i0 = int(first[-1])
+    entry = float(C[i0])
+    if night_row.get("entry") is None or abs(entry - float(night_row["entry"])) > 1e-6:
+        # ⛔ 進場一定要跟夜盤順勢同一個價；對不上＝資料變了，不猜
+        return _pending("mismatch", "進場價 %s 跟夜盤順勢那一列 %s 對不上" % (_px(entry), _px(night_row.get("entry"))))
+    d = 1 if night_row["decision"] == "做多" else -1
+    w = entry * NVOL_TPSL_FRAC
+    got = _walk_bracket(mm, H, L, C, i0, d, entry, w)
+    if got is None:
+        return _pending("no_after", "進場之後沒有 K 棒")
+    ex, why, km = got
+    cost = NIGHT_FEE + NIGHT_SPREAD
+    row = {"lane": "nvol", "date": str(E), "decision": night_row["decision"], "why": "vol_big",
+           "reason": "開盤 5 分鐘量是近 %d 晚平均的 %.2f 倍（≥ %g）⇒ 照做；%s"
+                     % (NVOL_MIN_N, rv, NVOL_THR, night_row.get("reason") or ""),
+           "entry": round(entry, 1), "exit": round(ex, 1), "exit_reason": why, "exit_label": _hm(km),
+           "points": round(d * (ex - entry) - cost, 1), "cost": cost, "tpsl_points": round(w, 1),
+           "c_label": _hm(int(mm[i0])), "at": _hm(int(mm[i0])), "from": "night", "src": SRC_NAME["nvol"]}
+    for k in ("ref", "c", "ref_label", "us_open", "us_dst"):
+        if k in night_row:
+            row[k] = night_row[k]
+    row.update(base)
+    return row
+
+
 def _walk_bracket(mm, H, L, C, i0, d, entry, w, exit_min=None):
     """從第 i0 根之後走 1 分 K：停利停損同寬 w（w=None ⇒ 不設）；同一根兩邊都碰 ⇒ 停損（保守）。
     ⇒ (出場價, 原因, 出場那根的標籤分鐘) 或 None（進場後沒有 K 棒）。"""
@@ -1325,7 +1436,8 @@ DERIVED_EVAL = {"tlong": lambda E, bars, rows: tlong_eval(E, rows.get(("trend", 
                                                             rows.get(("tsm", str(E)))),
                 "hold": lambda E, bars, rows: hold_eval(E, bars, rows.get(("union", str(E))),
                                                         rows.get(("trend", str(E)))),
-                "tvol": lambda E, bars, rows: tvol_eval(E, rows.get(("trend", str(E))))}
+                "tvol": lambda E, bars, rows: tvol_eval(E, rows.get(("trend", str(E)))),
+                "nvol": lambda E, bars, rows: nvol_eval(E, rows.get(("night", str(E))), bars)}
 
 
 # ══ 落地 ══════════════════════════════════════════════════════════════
@@ -1949,7 +2061,7 @@ def _step_derived(now, rows):
             if (lane, es) in rows:
                 continue
             try:
-                if bars is None and lane in ("nunion", "hold"):
+                if bars is None and lane in ("nunion", "hold", "nvol"):
                     bars = _NIGHT_API.get(E)
                     if bars is None:
                         bars = night_bars_local(E, since)[0]
@@ -2019,6 +2131,10 @@ def _rule_text(lane):
         return ("跟「夜盤跟勢」一樣，但**只在大波動的晚上做**：前 1 晚、前 5 晚、前 22 晚的夜盤振幅平均 ≥ %.2f%% 才照做，"
                 "安靜的晚上不做。回測（事後題）每月差不多、交易少一半、最大回落從約 4,700 降到約 2,000 點。⛔ 前瞻考試中，不會下單"
                 % TVOL_THR)
+    if lane == "nvol":
+        return ("跟「夜盤順勢」同方向、同進場，但**只在開盤量大的晚上做**：美股開盤後 5 分鐘的成交量 ≥ 前 %d 晚平均的 %g 倍才做；"
+                "停利停損 ±%g%%，同一分鐘兩邊都碰到算停損，沒碰到就 %s 平。⛔ 前瞻考試中，不會下單"
+                % (NVOL_MIN_N, NVOL_THR, NVOL_TPSL_FRAC * 100, _hm(NIGHT_EXIT_MIN)))
     if lane == "nunion":
         return ("「夜盤跟勢」有做就照它；它不做、但「台積電快攻」有做的晚上，"
                 "晚 5 分鐘（美股開盤 +%d 分）照台積電快攻的方向與停利停損做 1 口，04:58 平。⛔ 前瞻考試中，不會下單"
@@ -2121,6 +2237,23 @@ def _rule_detail(lane):
                           {"k": "為什麼在這裡", "v": "⚠️ 這是看過結果才提的題目（同一份資料回測一定好看）⇒ **用從現在起的新資料考**。⛔ 這一條不會下單"},
                           {"k": "成本", "v": _fee_txt(TREND_FEE + TREND_SPREAD,
                                                    "（手續費 %g ＋ 買賣價差 %g）" % (TREND_FEE, TREND_SPREAD))}]}
+    if lane == "nvol":
+        return {"plain": "夜盤順勢的方向，只在美股開盤 5 分鐘成交量特別大的晚上做。",
+                "steps": [{"k": "資料", "v": "台指 1 分 K 的價與成交量（⚠️ 近似，不是逐筆）"},
+                          {"k": "做哪一邊、在哪進場", "v": "直接讀「夜盤順勢」那一晚的定論：方向與進場價一樣"
+                                                    "（美股開盤後 5 分鐘的收盤價）；它不做就不做"},
+                          {"k": "量大不大", "v": "美股開盤後那 5 根 1 分 K 的量加總，跟**今晚以前**最近 %d 晚的平均比；"
+                                             "≥ %g 倍才做" % (NVOL_MIN_N, NVOL_THR)},
+                          {"k": "不算數的晚上", "v": "那 5 根不齊 ⇒ 當晚不做、也不進平均；前面湊不到 %d 晚 ⇒ 不做" % NVOL_MIN_N},
+                          {"k": "停利停損", "v": "±%g%%（以進場價算）" % (NVOL_TPSL_FRAC * 100)},
+                          {"k": "同一分鐘兩邊都碰到", "v": "算**停損**（1 分 K 看不出誰先到，一律往壞的算）"},
+                          {"k": "沒碰到怎麼出", "v": "清晨 %s 平" % _hm(NIGHT_EXIT_MIN)},
+                          {"k": "為什麼在這裡", "v": "研究重判只差一關（2021 年那段是虧的）⇒ **用從現在起的新資料考**。⛔ 這一條不會下單"},
+                          {"k": "下架條件", "v": "前瞻從上線那天起算（點數＝現價實際點數、已扣成本）："
+                                             "① 滿 25 筆平均每筆 ≤ 0 ⇒ 下架；② 任何時候從最高點回落 > 3,360 點 ⇒ 立刻下架；"
+                                             "③ 滿 25 筆時，扣掉跟夜盤跟勢同一晚出手的那些筆，剩下平均每筆 ≤ 0 ⇒ 不下架但不能升級真單"},
+                          {"k": "成本", "v": _fee_txt(NIGHT_FEE + NIGHT_SPREAD,
+                                                   "（手續費 %g ＋ 買賣價差 %g）" % (NIGHT_FEE, NIGHT_SPREAD))}]}
     if lane == "nunion":
         return {"plain": "夜盤跟勢有做就照它；它不做但台積電快攻有做的晚上，晚 5 分鐘跟著台積電快攻做。",
                 "steps": [{"k": "怎麼來的", "v": "讀「夜盤跟勢」與「台積電快攻」那一晚的定論"},
@@ -2161,6 +2294,9 @@ def _rule_detail(lane):
                           {"k": "歷史不夠就不做", "v": "過去湊不到 %d 晚 ⇒ 那晚不做" % TSM_MIN_N},
                           {"k": "為什麼在這裡", "v": "歷史回測接近及格但證明不了（好成績集中在 2025 年後）⇒ "
                                                "**用從現在起的新資料考試**。⛔ 這一條不會下單"},
+                          {"k": "下架條件", "v": "前瞻從 2026-09-16 起算（點數＝現價實際點數、已扣成本）："
+                                             "① 滿 25 筆平均每筆 ≤ 0 ⇒ 下架；② 任何時候從最高點回落 > 3,540 點 ⇒ 下架；"
+                                             "③ 滿 25 筆時做多那半平均每筆 ≤ 0 ⇒ 下架"},
                           {"k": "成本", "v": _fee_txt(TSM_FEE + TSM_SPREAD,
                                                    "（手續費 %g ＋ 買賣價差 %g）" % (TSM_FEE, TSM_SPREAD))}]}
     if lane == "night":
@@ -2510,13 +2646,13 @@ def day_chart(key, day, rows=None):
     r = rows.get((key, day))
     out = {"ok": True, "key": key, "name": LANE_NAME[key], "date": day,
            # ⭐ 台積電快攻也是夜盤（⛔ 不可以畫成日盤那張圖）
-           "session": ("night" if key in ("night", "tsm", "trend", "tlong", "nunion", "tvol") else "day"),
+           "session": ("night" if key in NIGHT_CHART_LANES else "day"),
            "bars": [], "marks": [], "lines": [], "zones": [], "notes": []}
     if r is None:
         out["notes"].append("這一天沒有這一條的定論")
         return out
     out.update({k: r.get(k) for k in ("decision", "reason", "points", "exit_reason", "calc")})
-    if key in ("night", "tsm", "trend", "tlong", "nunion", "tvol"):
+    if key in NIGHT_CHART_LANES:
         return _night_chart(out, r, lane=key)
     # ⭐ 聯軍留倉：有留倉的那天畫**夜盤**那一段（進場在日盤、圖上標不到 ⇒ 講出來）；沒留倉的照聯軍日盤圖
     if key == "hold" and r.get("held"):

@@ -3242,6 +3242,20 @@ Benson 2026-09-23 交辦。研究：`tick-research/usopen_scan.py`（以美股�
 - 畫面剩四條：日盤＝多方聯軍；夜盤＝夜盤跟勢、夜盤聯軍、跟勢大波動晚。
 - 探針：test_sim_lanes（十一條、畫面四條、「已下架」兩條＋「tsm 只是不顯示」寫死）、test_trend／test_tsm（畫面清單；tsm 的「今天」改直接叫 `_today`）、test_derived ④（tlong 不再算不再寫）。
 
+### ⭐ 2026-12-02【模擬】台積電快攻重新顯示＋第十二條「夜盤量放大」（nvol）（Benson：「這兩條你放進面板的模擬讓我看看」；⛔ 不會下單）
+- 依據 `tick-research/rejudge_results_2026-12-02.md`：E7（台積電快攻）過「進模擬寬標準」⇒ `tsm` 放回 `SHOWN_LANES`（背景本來就在算，資料不用補）；
+  E6（夜盤量放大，`scripts/rejudge_night.py --fix-open`）只差 2021 一關 ⇒ 進模擬考前瞻。
+- `nvol` 是推導線（`DERIVED_LANES`）：方向與進場**讀夜盤順勢（night）那一列**（night 不做 ⇒ 不做）；
+  量濾網 `night_fvols()`（讀本機 `tmf_1min.csv` 的 Volume、依 mtime 快取、唯讀）：標籤 (T, T+5] 五根量加總，不齊 ⇒ 當晚不做也不進歷史；
+  量比 ＝ 今晚 ÷ 今晚以前最近 20 個有齊晚上的平均，不到 20 晚不做，≥ 1.5 才做；±1.5% 同寬框（`_walk_bracket`），04:58 平，成本 7。
+  ⚠️ csv 還沒有今晚開盤那段（或那晚整段是洞）⇒ pending，⛔ 不是不做。進場價跟 night 那列對不上 ⇒ pending。
+- 下架條件只放內頁（`_rule_detail` 的「下架條件」那一項），卡片不加字：nvol 回落 > 3,360、tsm 回落 > 3,540（各含 25 筆條件）。
+- 畫面六條：日盤＝多方聯軍；夜盤＝台積電快攻、夜盤跟勢、夜盤聯軍、跟勢大波動晚、夜盤量放大。夜盤圖的線清單統一成 `NIGHT_CHART_LANES`。
+- 回填 `scripts/backfill_derived.py`（同 tvol，2024-08 起）。對研究 E6（2024-08~2026-11）：同晚 96 晚方向／進場／出場原因全一致；
+  差異＝研究排除的 3 個鎖死日（2025-04-07、04-10、2026-11-24）與它們連帶的量比（04-14、04-16 量比 1.45／1.49 vs 研究 1.56／1.61）、
+  夜盤順勢本來就缺的 2 晚（2025-10-09、2026-02-26）、停損 6 晚差 3.5 點（研究多扣滑價）。
+- 探針 `test_nvol.py`（量比只用過去、<20 晚、<1.5、框 1.5%、night 不做、缺量 pending、csv 算量、背景一輪）；test_sim_lanes／test_trend／test_tsm 畫面清單、test_derived ④ 補一列 night。
+
 ### ⭐ 2026-09-24【手機監控】（Benson：晚上不在電腦前，用手機看面板活著沒、有沒有自動下單；要密碼）
 
 - `tools/shioaji/monitor_push.py`：面板 main() 起一條 daemon（包 try），每 120 秒 GET 面板**自己的**
