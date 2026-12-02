@@ -221,7 +221,9 @@ def heal(api, account=False, mxf=None):
 
 def _log(kind, payload):
     ORDER_DIR.mkdir(exist_ok=True)
-    rec = {"ts": datetime.now().isoformat(timespec="seconds"),
+    now = datetime.now()
+    # ⭐ 2026-12-02：多記一欄毫秒（tms）—— 研究組量停損延遲時 ts 只到秒、誤差 1 秒；ts 格式不動（別的程式切 [:19] 在讀）
+    rec = {"ts": now.isoformat(timespec="seconds"), "tms": now.isoformat(timespec="milliseconds"),
            "kind": kind, "live": is_live(), **payload}
     with (ORDER_DIR / f"{date.today()}.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
