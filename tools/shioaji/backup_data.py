@@ -92,7 +92,7 @@ def _month_key(first):
         v = int(first)
         v = v / 1e9 if v > 1e15 else v / 1e3
         return datetime.fromtimestamp(v, tz=timezone.utc).strftime("%Y-%m")
-    m = re.match(r"(\d{4})-(\d{2})", first)
+    m = re.match(r"(\d{4})-(\d{2})", first) or re.fullmatch(r"(\d{4})(\d{2})\d{2}", first)   # ⭐ 12-02：20200803 這種也認
     return "%s-%s" % (m.group(1), m.group(2)) if m else "other"
 
 
@@ -108,14 +108,26 @@ def split_csv(src, dst_dir):
             if not row:
                 continue
             parts.setdefault(_month_key(row[0]), []).append(row)
-    dst_dir.mkdir(parents=True, exist_ok=True)
-    changed = 0
+    datas = {}
     for k, rows in parts.items():
         buf = io.StringIO()
         w = csv.writer(buf, lineterminator="\n")
         w.writerow(head)
         w.writerows(rows)
-        data = buf.getvalue().encode("utf-8")
+        datas[k] = buf.getvalue().encode("utf-8")
+    big = [k for k, d in datas.items() if len(d) > 95e6]
+    if big:
+        # ⭐ 2026-12-02：twse_5s_full.csv 日期是 20200803 認不出 ⇒ 全進 other.csv 155 MB ⇒ GitHub 拒收、整批備份失敗。
+        #    切完還是有一份 > 95 MB ⇒ 這個檔跳過＋警告，別拖垮其他檔。
+        log("⚠️ 切月後還有超過 95 MB 的部分（%s），跳過：%s" % (",".join(big), src))
+        SKIPPED.append(src.name)
+        return 0
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for old in dst_dir.glob("*.csv"):          # 月份分法變了 ⇒ 舊的分塊（例如 other.csv）拿掉
+        if old.stem not in datas:
+            old.unlink()
+    changed = 0
+    for k, data in datas.items():
         p = dst_dir / (k + ".csv")
         if p.exists() and p.read_bytes() == data:
             continue
