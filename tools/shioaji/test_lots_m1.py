@@ -29,6 +29,10 @@ except Exception:
     pass
 
 import lots  # noqa: E402
+# ⭐ 2026-12-03：正式改回「過門檻就升」（UP_MIN_DAYS=1）；這支照舊驗 M1 的窗口算法（要回 M1 只改回 20）⇒ 這裡切到 20 天
+PROD_UP_MIN_DAYS = lots.UP_MIN_DAYS
+lots.UP_MIN_DAYS = 20
+lots.EQ_UP_NAME = "權益（%d 天最低）" % lots.UP_MIN_DAYS
 
 FAIL = 0
 
@@ -84,7 +88,8 @@ def st():
     return lots.read_state()[0]
 
 
-chk("UP_MIN_DAYS ＝ 20", lots.UP_MIN_DAYS, 20)
+chk("正式設定 UP_MIN_DAYS ＝ 1（12-03 改回過門檻就升）", PROD_UP_MIN_DAYS, 1)
+chk("這支測試切到 20 天驗 M1 窗口", lots.UP_MIN_DAYS, 20)
 chk("階梯門檻（6／7／8／9 級）", (THR[6], THR[7], THR[8], THR[9]), (300000, 350000, 400000, 450000))
 
 print("\n=== ① eq_up 純函式 ===")

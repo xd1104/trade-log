@@ -3488,6 +3488,10 @@ Benson 2026-09-23 交辦。研究：`tick-research/usopen_scan.py`（以美股�
 
 ## 📝 加碼／減碼規則（草稿，2026-09-26；⭐ 2026-10-14 已寫進程式：`lots.py`；⭐⭐ 同日老闆改升級規則 ⇒ 見下面「現行升級規則」）
 
+> ⭐⭐⭐⭐⭐⭐ **2026-12-03 Benson 改回「權益過門檻就升」**（原話「改吧」；理由：M1 只防 11 月那種六年一次吐三成的行情，不值得每次升級慢 20 天；
+> 研究 `tick-research/ladder_m1var_results_2026-12-03.md`）⇒ 只改 `lots.UP_MIN_DAYS = 1`（畫面名字變回「權益」），下面 M1 的程式與出入金規則全部保留；
+> `test_lots_m1.py` 自己切回 20 天繼續驗 M1 窗口。要回 M1 只改回 20。⛔ 減級規則沒動。
+>
 > ⭐⭐⭐⭐⭐ **2026-12-01 Benson 拍板：升級改看「過去 20 個交易日最低權益」（M1；研究 `tick-research/ladder_tradeoff_2026-12-01.md`）**。
 > 正本 `lots.eq_up()`／`lots.eq_up_live()`，天數只在 `lots.UP_MIN_DAYS`（畫面名字 `EQ_UP_NAME` 跟著它）；測試 `test_lots_m1.py`。
 > - 升級（`_target` 跳到哪一級、`upgrade_check` 的權益那一條）、`daily_check`、`apply_upgrade` 重驗、`live_check`、`_auto_upgrade` 全部看 `eq_up`。

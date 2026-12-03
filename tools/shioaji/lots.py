@@ -784,8 +784,11 @@ def _latest_eq(rows):
 # ⛔ **減級完全不動**：照舊看當下權益（downgrade 收的是當天那一列，⛔ 不是 eq_up）。
 # ⭐ 要改天數只動 UP_MIN_DAYS 這一個數（畫面那一條的名字 EQ_UP_NAME 跟著它）。
 
-UP_MIN_DAYS = 20            # 交易日（平日、不在休市清單；equity/ 週末那幾列不算一天，但仍放進最低值裡比，只會更保守）
-EQ_UP_NAME = "權益（%d 天最低）" % UP_MIN_DAYS
+# ⭐⭐ 2026-12-03 Benson 改回「權益過門檻就升」（原話「改吧」；理由：M1 只防 11 月那種六年一次的行情，
+#    不值得每次升級都慢 20 天，tick-research/ladder_m1var_results_2026-12-03.md）⇒ UP_MIN_DAYS 1：
+#    盤中＝現在的權益（今天 14:00 那一列已落地 ⇒ 跟那一列取小的）；出入金規則照舊。要回 M1 只改回 20。
+UP_MIN_DAYS = 1             # 交易日（平日、不在休市清單；equity/ 週末那幾列不算一天，但仍放進最低值裡比，只會更保守）
+EQ_UP_NAME = "權益" if UP_MIN_DAYS <= 1 else "權益（%d 天最低）" % UP_MIN_DAYS
 
 
 def _trade_day(ds, closed):
@@ -2391,7 +2394,7 @@ def _phone_short(today, vd, pend, offer, notice, nxt, tr, trial, L, st, ab, is_t
         what = ("試車 2＋1" if tr.get("status") != "passed" else "升 %s" % nxt["label"])
         gap = nxt.get("gap")
         # ⭐ 12-01（M1）：差多少是看 20 天最低（⛔ 只寫「權益」會跟手機上現在的權益對不起來；≤ 30 字 ⇒ 「可以升到」縮成「可升」）
-        return "%d 天最低到 %s可%s" % (UP_MIN_DAYS, wan(nxt["eq"]), what) + (
+        return (("%d 天最低" % UP_MIN_DAYS) if UP_MIN_DAYS > 1 else "權益") + "到 %s可%s" % (wan(nxt["eq"]), what) + (
             ("（還差 %s）" % wan(gap)) if _num(gap) and gap > 0 else "")
     return None
 
