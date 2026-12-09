@@ -544,7 +544,10 @@ def snapshot(port):
         # ⭐ 只帶列表（週次、結論一句、讀過沒）＋全文的指紋；全文在 analyst.json（手機點開才抓）
         snap["analyst"] = {"hash": a.get("hash"), "unread": a.get("unread"),
                            "items": [_pick(x, ("id", "range", "made_at", "lamp", "lamp_word", "line",
-                                                "n_news", "n_recs", "read")) for x in (a.get("items") or [])]}
+                                                "n_news", "n_recs", "read",
+                                                # ⭐ 2026-12-09 研究部週報同一個信件匣：kind＝analyst／desk
+                                                "kind", "kind_word", "week", "title", "n_decide"))
+                                     for x in (a.get("items") or [])]}
     except Exception:
         snap["analyst"] = None
     # ⭐ 2026-10-19 手機減字版：持有中那一句＋要你處理（⛔ 包 try：組不出來只是少幾句，快照照送）

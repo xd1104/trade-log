@@ -155,6 +155,14 @@ body{background:var(--bg); color:var(--text); font-family:var(--font-sans); line
 .an-rec h3{font-size:14px; margin:0} .an-rec p{font-size:12.5px; color:var(--dim); margin:0; line-height:1.65}
 .an-rec .ask{font-size:12.5px; color:var(--gold); border-top:1px dashed var(--line); padding-top:6px}
 .an-foot{font-size:11px; color:var(--faint); text-align:center; margin-top:16px}
+/* ⭐ 2026-12-09 研究部週報（同一個信件匣） */
+.an-kind{display:inline-block; font-size:10.5px; font-weight:700; border-radius:5px; padding:0 6px; margin-right:6px;
+  color:var(--dim); border:1px solid var(--line); white-space:nowrap}
+.an-kind.desk{color:var(--text); border-color:var(--dim)}
+.an-mv{font-family:var(--font-mono); font-size:11.5px; color:var(--gold)}
+.an-desk{max-width:720px; margin:0 auto}
+.an-desk .an-rail{grid-template-columns:repeat(4,1fr)}
+.an-desk .an-rec .ask{border-top:0; padding-top:0}
 .an-totop{text-align:center; margin-top:14px}
 .an-totop button{border:1px solid var(--line); background:var(--surface-2); color:var(--dim); border-radius:10px;
   padding:9px 18px; font-size:13px; cursor:pointer; font-family:var(--font-sans)}
@@ -2024,7 +2032,7 @@ button.row2{cursor:pointer} button.row2:hover{background:rgba(255,255,255,.03)}
    <button class="an-mail an-rst off" id="anrst" aria-label="重啟面板" title="重啟面板"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
    <!-- ⭐ 2026-10-21 鈴鐺「要注意的事」：跟手機同一份清單（GET /api/notice）。⛔ 唯讀。 -->
    <button class="an-mail" id="anbell" aria-label="要注意的事" title="要注意的事"></button>
-   <button class="an-mail" id="anmail" aria-label="分析師週報" title="分析師週報"></button>
+   <button class="an-mail" id="anmail" aria-label="週報" title="週報"></button>
   </div>
 </div>
 <div class="an-pop" id="anpop" hidden></div>
@@ -6039,7 +6047,7 @@ function anPaintBtn(){
  const b=document.getElementById('anmail'); if(!b) return;
  b.innerHTML=AN_SVG+(AN.unread?'<span class="bdg">'+AN.unread+'</span>':'');
  b.classList.toggle('has',AN.unread>0);
- b.title=AN.unread?('分析師週報：'+AN.unread+' 份沒讀'):'分析師週報';
+ b.title=AN.unread?('週報：'+AN.unread+' 份沒讀'):'週報';
 }
 function anFetch(){
  return fetch('/api/analyst/index',{cache:'no-store'}).then(r=>r.json()).then(x=>{
@@ -6052,14 +6060,17 @@ function anList(){
  const p=document.getElementById('anpop'), b=document.getElementById('anmail');
  const r=b.getBoundingClientRect();
  p.style.top=(r.bottom+10)+'px'; p.style.right=Math.max(12,window.innerWidth-r.right)+'px';
- let h='<div class="an-ih"><b>分析師週報</b><span>'+(AN.unread?AN.unread+' 份沒讀':'全部讀過了')+'</span></div>';
+ let h='<div class="an-ih"><b>週報</b><span>'+(AN.unread?AN.unread+' 份沒讀':'全部讀過了')+'</span></div>';
  if(AN.err) h+='<div class="an-empty">'+esc(AN.err)+'</div>';
  else if(!AN.items.length) h+='<div class="an-empty">還沒有週報。每週六早上會自動產生第一份。</div>';
- else h+=AN.items.map(it=>'<button class="an-item'+(it.read?'':' unread')+'" data-anid="'+esc(it.id)+'">'+
-   '<span class="dot"></span><span class="bd"><span class="r1"><span>'+esc(it.id.replace('-W',' 第 '))+' 週　'+esc(it.range||'')+'</span>'+
+ else h+=AN.items.map(it=>{ const dk=it.kind==='desk';
+   return '<button class="an-item'+(it.read?'':' unread')+'" data-anid="'+esc(it.id)+'">'+
+   '<span class="dot"></span><span class="bd"><span class="r1"><span><span class="an-kind'+(dk?' desk':'')+'">'+(dk?'研究部':'分析師')+'</span>'+
+   (dk?esc(it.title||''):esc(String(it.id).replace('-W',' 第 ')+' 週')+'　'+esc(it.range||''))+'</span>'+
    '<small>'+esc(String(it.made_at||'').slice(5,10))+'</small></span>'+
    '<span class="ln">'+esc(it.line||'')+'</span><span class="ch">'+(it.read?'':'<span class="an-new">未讀</span>')+
-   anLamp(it.lamp,it.lamp_word)+(it.n_recs?'<span class="an-tag judge">'+it.n_recs+' 條建議</span>':'')+'</span></span></button>').join('');
+   (dk?(it.n_decide?'<span class="an-tag data">要你決定 '+it.n_decide+' 件</span>':''):
+     anLamp(it.lamp,it.lamp_word)+(it.n_recs?'<span class="an-tag judge">'+it.n_recs+' 條建議</span>':''))+'</span></span></button>'; }).join('');
  p.innerHTML=h; p.hidden=false;
 }
 function anSec(title,sub,body){ return '<div><div class="sec-head"><h2>'+esc(title)+'</h2><span class="count">'+esc(sub||'')+'</span></div><div class="an-card">'+body+'</div></div>'; }
@@ -6110,15 +6121,30 @@ function anReport(R){
   '<div class="an-foot">分析師不預測漲跌、不給進出場方向、不碰下單程式與開關；所有決定由你做。「判讀・未驗證」的只能當研究題目。</div>'+
   '<div class="an-totop"><button data-antop="1">↑ 回到最上面</button></div>';
 }
+/* ⭐ 2026-12-09 研究部週報：欄位都是 desk_mail.py 驗過、組好的（關卡文字也是），前端只畫 */
+function anDesk(R){
+ const it=(R.items||[]).map(x=>'<div class="an-nw"><div class="top">'+(x.dir?'<span>'+esc(x.dir)+'</span>':'')+
+   '<span class="an-mv">'+esc(x.from_word||'')+' → '+esc(x.to_word||'')+'</span></div>'+
+   '<h3>'+esc(x.topic)+'</h3><p>'+esc(x.result)+'</p></div>').join('');
+ const dec=(R.decide||[]).map(d=>'<div class="an-rec"><div class="ask">'+esc(d)+'</div></div>').join('');
+ const B=R.board||{};
+ const bd='<div class="an-rail">'+[['active','進行中'],['sim','模擬'],['real','真單'],['closed','結案']].map(k=>
+   '<div><div class="k">'+k[1]+'</div><div class="v">'+esc(B[k[0]]==null?'—':B[k[0]])+'</div></div>').join('')+'</div>';
+ return '<div class="an-desk"><div class="an-verdict"><p>'+esc(R.push||'')+'</p></div>'+
+  '<div class="an-stack">'+anSec('題目','',it)+(dec?anSec('要你決定','',dec):'')+
+  anSec('下週要做','','<p class="an-note" style="font-size:13px;color:var(--text)">'+esc(R.next||'')+'</p>')+
+  anSec('進度板','',bd)+'</div></div>'+
+  '<div class="an-totop"><button data-antop="1">↑ 回到最上面</button></div>';
+}
 function anOpen(id){
  document.getElementById('anpop').hidden=true;
  const sh=document.getElementById('ansheet');
  sh.innerHTML='<div class="an-doc"><div class="an-empty">載入中…</div></div>'; sh.hidden=false;
  fetch('/api/analyst/report?id='+encodeURIComponent(id),{cache:'no-store'}).then(r=>r.json()).then(x=>{
    if(!x||!x.ok){ sh.innerHTML='<div class="an-doc"><div class="an-dh"><span class="t">'+esc((x&&x.msg)||'讀不到')+'</span><button data-anclose="1">關閉 ✕</button></div></div>'; return; }
-   const R=x.report;
-   sh.innerHTML='<div class="an-doc"><div class="an-dh"><div class="t"><b>'+esc(R.id.replace('-W',' 第 '))+' 週報告</b>'+esc(R.range||'')+'・'+esc(String(R.made_at||'').slice(0,16).replace('T',' '))+' 產出</div>'+
-     '<div style="display:flex;gap:8px"><button data-anback="1">‹ 回列表</button><button data-anclose="1">關閉 ✕</button></div></div>'+anReport(R)+'</div>';
+   const R=x.report, dk=R.kind==='desk';
+   sh.innerHTML='<div class="an-doc"><div class="an-dh"><div class="t"><b>'+(dk?esc(R.title||''):esc(R.id.replace('-W',' 第 '))+' 週報告')+'</b>'+esc(R.range||'')+'・'+esc(String(R.made_at||'').slice(0,16).replace('T',' '))+' 產出</div>'+
+     '<div style="display:flex;gap:8px"><button data-anback="1">‹ 回列表</button><button data-anclose="1">關閉 ✕</button></div></div>'+(dk?anDesk(R):anReport(R))+'</div>';
    const it=AN.items.find(i=>i.id===id);
    if(it&&!it.read) pfetch('/api/analyst/read',JSON.stringify({id:id})).then(()=>anFetch()).catch(()=>{});
  }).catch(()=>{ sh.innerHTML='<div class="an-doc"><div class="an-dh"><span class="t">連不上面板</span><button data-anclose="1">關閉 ✕</button></div></div>'; });

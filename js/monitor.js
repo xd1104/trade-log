@@ -109,6 +109,10 @@
   function anTag(t) { return t ? '<span class="an-tag ' + (t === 'data' ? 'data' : 'judge') + '">' + esc(AN_TAG[t] || t) + '</span>' : ''; }
   function anLamp(l, w) { return '<span class="an-lamp ' + esc(l || '') + '">' + esc(w || ({ ok: '正常', wn: '要注意', bd: '要處理' })[l] || '—') + '</span>'; }
   function anWeek(id) { return String(id || '').replace('-W', ' 第 ') + ' 週'; }
+  // ⭐ 2026-12-09 研究部週報同一個信件匣：id 帶 desk- 前綴、kind＝desk（後端 analyst.index 給的）
+  function anIsDesk(x) { return !!x && (x.kind === 'desk' || /^desk-/.test(String(x.id || ''))); }
+  function anTitle(x) { return anIsDesk(x) ? (x.title || '研究部') : anWeek(x && x.id); }
+  function anKind(x) { var d = anIsDesk(x); return '<span class="an-kind' + (d ? ' desk' : '') + '">' + (d ? '研究部' : '分析師') + '</span>'; }
   function ghToken() { try { return localStorage.getItem(GH_TOKEN_KEY) || ''; } catch (e) { return ''; } }
 
   function anPaintBtn() {
@@ -129,11 +133,12 @@
     var h = '<div class="an-back"><button data-an="home">‹ 返回監控</button><span>' + (n ? n + ' 份沒讀' : '全部讀過了') + '</span></div>';
     if (!items.length) h += '<div class="card"><div class="msg">還沒有週報。每週六早上會自動產生。</div></div>';
     h += items.map(function (it) {
-      var r = anIsRead(it);
+      var r = anIsRead(it), dk = anIsDesk(it);
       return '<button class="an-item' + (r ? '' : ' unread') + '" data-anid="' + esc(it.id) + '"><span class="dot"></span><span class="bd">' +
-        '<span class="r1"><span>' + esc(anWeek(it.id)) + '　' + esc(it.range || '') + '</span><small>' + esc(String(it.made_at || '').slice(5, 10)) + '</small></span>' +
+        '<span class="r1"><span>' + anKind(it) + esc(anTitle(it)) + (dk ? '' : '　' + esc(it.range || '')) + '</span><small>' + esc(String(it.made_at || '').slice(5, 10)) + '</small></span>' +
         '<span class="ln">' + esc(it.line || '') + '</span><span class="ch">' + (r ? '' : '<span class="an-new">未讀</span>') +
-        anLamp(it.lamp, it.lamp_word) + (it.n_recs ? '<span class="an-tag judge">' + it.n_recs + ' 條建議</span>' : '') + '</span></span></button>';
+        (dk ? (it.n_decide ? '<span class="an-tag data">要你決定 ' + it.n_decide + ' 件</span>' : '')
+          : anLamp(it.lamp, it.lamp_word) + (it.n_recs ? '<span class="an-tag judge">' + it.n_recs + ' 條建議</span>' : '')) + '</span></span></button>';
     }).join('');
     $('anView').innerHTML = h;
   }
@@ -149,7 +154,25 @@
     });
   }
   function anSec(id, title, body) { return '<section class="card" id="an-s-' + id + '"><h2>' + esc(title) + '</h2>' + body + '</section>'; }
+  // ⭐ 2026-12-09 研究部週報：欄位都是 desk_mail.py 驗過、組好的（關卡文字也是），手機只畫
+  function anDeskHTML(R) {
+    var it = (R.items || []).map(function (x) {
+      return '<div class="an-nw"><div class="tp">' + (x.dir ? esc(x.dir) + ' ' : '') + '<span class="an-mv">' + esc(x.from_word || '') + ' → ' + esc(x.to_word || '') + '</span></div>' +
+        '<h3>' + esc(x.topic) + '</h3><p>' + esc(x.result) + '</p></div>';
+    }).join('');
+    var dec = (R.decide || []).map(function (d) { return '<div class="an-nw an-rec an-desk-dec"><div class="ask">' + esc(d) + '</div></div>'; }).join('');
+    var B = R.board || {};
+    var bd = [['active', '進行中'], ['sim', '模擬'], ['real', '真單'], ['closed', '結案']].map(function (k) {
+      return row(k[1], '<span class="num">' + esc(B[k[0]] == null ? '—' : B[k[0]]) + '</span>');
+    }).join('');
+    return '<div class="card"><div class="an-verdict"><p>' + esc(R.push || '') + '</p></div></div>' +
+      anSec('it', '題目', it) + (dec ? anSec('dec', '要你決定', dec) : '') +
+      anSec('next', '下週要做', '<div class="an-nw"><p>' + esc(R.next || '') + '</p></div>') + anSec('bd', '進度板', bd) +
+      '<div class="an-sync" id="anSync"></div>' +
+      '<div class="an-totop"><button data-antop="1">↑ 回到最上面</button></div>';
+  }
   function anReportHTML(R) {
+    if (anIsDesk(R)) return anDeskHTML(R);
     var F = R.facts || {};
     var news = (R.news || []).map(function (n) {
       return '<div class="an-nw"><div class="tp">' + esc(n.date) + ' ' + anTag(n.tag) + '</div><h3>' + esc(n.title) + '</h3><p>' + esc(n.summary) + '</p>' +
@@ -197,12 +220,14 @@
       : '讀過的紀錄只記在這台手機 —— <button data-an="unlock">解鎖鑰匙圈</button>就能同步到電腦面板';
   }
   function anPaintReport() {
-    var id = AN.cur;
-    $('anView').innerHTML = '<div class="an-back"><button data-an="list">‹ 週報列表</button><span>' + esc(anWeek(id)) + '</span></div><div class="card"><div class="msg">載入中…</div></div>';
+    var id = AN.cur, me = null;
+    anItems().forEach(function (x) { if (x.id === id) me = x; });
+    var hd = anTitle(me || { id: id });
+    $('anView').innerHTML = '<div class="an-back"><button data-an="list">‹ 週報列表</button><span>' + esc(hd) + '</span></div><div class="card"><div class="msg">載入中…</div></div>';
     anFetchReports().then(function (reps) {
       var R = null; for (var i = 0; i < reps.length; i++) if (reps[i].id === id) R = reps[i];
       if (!R) throw new Error('找不到這一週（面板可能還沒推上來，等 2 分鐘再試）');
-      $('anView').innerHTML = '<div class="an-back"><button data-an="list">‹ 週報列表</button><span>' + esc(anWeek(id)) + '・' + esc(R.range || '') + '</span></div>' + anReportHTML(R);
+      $('anView').innerHTML = '<div class="an-back"><button data-an="list">‹ 週報列表</button><span>' + esc(anTitle(R)) + (anIsDesk(R) ? '' : '・' + esc(R.range || '')) + '</span></div>' + anReportHTML(R);
       var m = anLocal(); m[id] = localIso(); anSaveLocal(m);
       anPaintBtn(); anPaintSync(); anSync();
       if (!ghToken() && window.Keyring && !anLocal()._asked) { var mm = anLocal(); mm._asked = 1; anSaveLocal(mm); Keyring.open('把讀過的週報同步到電腦面板'); }
@@ -224,10 +249,11 @@
       if (cur && cur.content) { try { remote = JSON.parse(new TextDecoder().decode(b64(cur.content.replace(/\s/g, '')))) || remote; } catch (e) {} }
       remote.read = remote.read || {};
       var changed = false;
-      Object.keys(mine).forEach(function (k) { if (/^\d{4}-W\d{2}$/.test(k) && typeof mine[k] === 'string' && !(remote.read[k] >= mine[k])) { remote.read[k] = mine[k]; changed = true; } });
+      // ⭐ 2026-12-09 研究部的 id 帶 desk- 前綴 ⇒ 跟分析師同一個檔、不同鍵，不互蓋（舊的鍵照留）
+      Object.keys(mine).forEach(function (k) { if (/^(desk-)?\d{4}-W\d{2}$/.test(k) &&typeof mine[k] === 'string' && !(remote.read[k] >= mine[k])) { remote.read[k] = mine[k]; changed = true; } });
       if (!changed) return 'same';
       return fetch(AN_READ_API, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, h),
-        body: JSON.stringify({ message: 'chore: 手機讀過分析師週報', branch: 'main', sha: cur ? cur.sha : undefined,
+        body: JSON.stringify({ message: 'chore: 手機讀過週報', branch: 'main', sha: cur ? cur.sha : undefined,
           content: b64s(JSON.stringify(remote, null, 1)) }) }).then(function (r) {
         if (r.ok) return 'ok';
         throw new Error(r.status === 401 ? '金鑰無效或過期，重新解鎖看看' : r.status === 409 ? '剛好有別的裝置在寫，等一下再試' : 'GitHub ' + r.status);

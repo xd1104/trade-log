@@ -3689,6 +3689,17 @@ Benson 2026-09-23 交辦。研究：`tick-research/usopen_scan.py`（以美股�
   降級一直算到**創新高**為止，模擬再跑 50 筆：平均負 ⇒ 退休、≥ 歷史平均一半 ⇒ 可升回。⛔ 只描述，開關一律 Benson 自己按。
   ⚠️ 夜盤跟勢 ⛔ 不用「虧很久」那條：它 2022 底~2024-05 連 18 個月 −3,399 之後兩年賺近兩萬。`analyst.publish` 的 facts 白名單有 retire。
 
+### ⭐ 2026-12-09【研究部週報】同一個信件匣（Benson 同意）
+研究部每週六排程產的週報（格式正本 `tick-research/DESK.md` 第五節）跟分析師週報放同一個信件（面板右上角＋手機），未讀合計、任一邊讀過兩邊都消失。
+- **每週排程的 AI 這樣發**（先寫 JSON，再一行）：
+  `C:\Users\Administrator\Desktop\claude\trade-log\.venv\Scripts\python.exe -X utf8 C:\Users\Administrator\Desktop\claude\trade-log\tools\shioaji\desk_mail.py publish <週報.json>`
+  （只檢查換成 `check`）。JSON：`{"week":"2026-W50"（可省＝今天那週）,"title","push"（本週推進一句）,"items":[{"topic","dir","from":1,"to":2,"result"}],"decide":[]（可空）,"next","board":{"active","sim","real","closed"}}`；
+  `from／to` 是 0～4（點子／現象／回測／模擬／真單）或 `"x"`（結案）。欄位說明在 `desk_mail.py` 檔頭。
+- 同一週重發 ⇒ 覆蓋、變回未讀。⛔ **不套用** `analyst.BANNED`（研究會寫勝率、期望值）；但擋空內容、太長（每欄上限＋整份 800 字）、週次格式錯、不認得的欄位（打錯字直接擋，不靜靜丟掉）。
+- 存法：`analyst/reports/desk-<週>.json`（跟分析師同資料夾 ⇒ 一樣 gitignore、一樣走 `/api/analyst/*`、一樣進加密的 `analyst.json`）。
+  信的 id 帶 `desk-` 前綴；讀過狀態（`analyst/read.json`）與手機的 `data/analyst-read.json` 共用，鍵不同不互蓋，舊的鍵（沒前綴＝分析師）照讀。
+  `analyst.index()` 兩種各最多 12 封、每筆多 `kind`（analyst／desk）、`title`、`n_decide`。探針 `test_desk_mail.py`。
+
 ## ⭐ 研究用全天五檔錄製（2026-09-26，Benson：「只要我們錄的資料夠之後研究就好」）
 - ⭐ 2026-09-30 加錄**小台近月**（MXF；口數多了要換小台，先錄一年價差／掛單量再決定；找不到小台只少錄它）。
 - 只錄**事後補不回來**的：微台＋大台近月＋台指選擇權近月（到期日 > 今天）價平上下 10 個履約價 × 買賣權的**五檔（含口數）**，日夜盤全天。
