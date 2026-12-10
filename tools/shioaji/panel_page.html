@@ -6257,7 +6257,9 @@ function statHTML(C){
  if(ST.p==='custom') h+='<div class="rng"><input type="date" data-std="a" value="'+esc(ST.a)+'">～<input type="date" data-std="b" value="'+esc(ST.b)+'"></div>';
  if(!DS.length) return h+'<div class="empty">這段期間沒有金流。</div></div>';
  const f=DS[0], l=DS[DS.length-1], n=nw+nl;
- h+='<div class="top"><span class="k">實際賺賠</span><span class="big '+cfCls(net)+'">'+cfAmt(net)+'</span>'+
+ const recv=net+din+dout;   // ⭐ 2026-12-10 Benson：實收＝賺賠＋出入金（＝期末−期初），他主要看這個
+ h+='<div class="top"><span class="k">實收</span><span class="big '+cfCls(recv)+'">'+cfAmt(recv)+'</span>'+
+   '<span class="k">實際賺賠</span><span class="big '+cfCls(net)+'">'+cfAmt(net)+'</span>'+
    '<span class="bl">'+esc(f.date.slice(5))+' 期初 '+acctMoney(f.start_bal)+' → '+esc(l.date.slice(5))+' 期末 '+acctMoney(l.bal)+'</span></div>'+
    '<div class="g">'+
    '<div class="c"><div class="k">入金</div><div class="v gold">'+cfAmt(din)+'</div></div>'+

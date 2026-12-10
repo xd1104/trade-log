@@ -252,6 +252,7 @@ details.ctr > summary::after{display:none}
 .chero .parts b{margin-left:auto; font-size:15px; color:var(--text)}
 .chero .parts b.win{color:var(--win)} .chero .parts b.loss{color:var(--loss)} .chero .parts b.dim{color:var(--dim)}
 .chero .parts i{width:8px; height:8px; border-radius:50%; flex:none}
+.chero .parts i.p0{background:var(--text)}
 .chero .parts i.p1{background:var(--gold)} .chero .parts i.p2{background:var(--win)} .chero .parts i.p3{background:var(--line)}
 .cdc{background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:6px 6px 8px; margin-top:10px}
 .cdh2{display:flex; align-items:baseline; gap:6px; padding:6px 8px 4px}

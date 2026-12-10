@@ -519,14 +519,16 @@
     if (!ms.length) return '<h1 class="pgt">金流明細</h1><section class="card"><div class="msg">還沒有資料（電腦面板更新後就會有）。</div></section>';
     var keys = ms.map(function (x) { return x.key; }); if (keys.indexOf(CASH_M) < 0) CASH_M = keys[keys.length - 1];
     var i = keys.indexOf(CASH_M), M = ms[i], DS = M.days || [];
+    var recv = (Number(M.net) || 0) + (Number(M.dep) || 0);
     var bl = (M.start && DS.length) ? '月初 ' + Math.round(M.start[1]).toLocaleString() + ' → ' + (i === keys.length - 1 ? '現在 ' : '月底 ') + Math.round(DS[0].bal).toLocaleString() : '';
     var h = '<h1 class="pgt">金流明細</h1><div class="msw">' +
       (i > 0 ? '<button data-cm="' + esc(keys[i - 1]) + '">‹</button>' : '<button disabled>‹</button>') +
       '<b>' + esc(CASH_M.slice(0, 4)) + ' 年 ' + (+CASH_M.slice(5)) + ' 月</b>' +
       (i < keys.length - 1 ? '<button data-cm="' + esc(keys[i + 1]) + '">›</button>' : '<button disabled>›</button>') + '</div>' +
-      '<div class="chero' + (M.net < 0 ? ' neg' : '') + '"><div class="k">本月實際賺賠</div><div class="big num ' + cls(M.net) + '">' + money(M.net) + '<small>元</small></div>' +
+      // ⭐ 2026-12-10 Benson：主數字改「實收」＝實際賺賠＋出入金（＝帳戶增減），實際賺賠移到下面第一行
+      '<div class="chero' + (recv < 0 ? ' neg' : '') + '"><div class="k">本月實收</div><div class="big num ' + cls(recv) + '">' + money(recv) + '<small>元</small></div>' +
       (bl ? '<div class="bl num">' + bl + '</div>' : '') +
-      '<div class="parts"><div><i class="p1"></i>' + ((M.days || []).some(function (d) { return (d.items || []).some(function (x) { return x.k === 'dep' && Number(x.amt) < 0; }); }) ? '出入金' : '入金') + '<b class="num">' + money(M.dep) + '</b></div>' +
+      '<div class="parts"><div><i class="p0"></i>實際賺賠<b class="num ' + cls(M.net) + '">' + money(M.net) + '</b></div><div><i class="p1"></i>' + ((M.days || []).some(function (d) { return (d.items || []).some(function (x) { return x.k === 'dep' && Number(x.amt) < 0; }); }) ? '出入金' : '入金') + '<b class="num">' + money(M.dep) + '</b></div>' +
       '<div><i class="p2"></i>交易損益<b class="num ' + cls(M.pl) + '">' + money(M.pl) + '</b></div>' +
       '<div><i class="p3"></i>手續費＋稅<b class="num dim">' + money(M.fee) + '</b></div></div></div>';
     h += DS.map(function (d) {
