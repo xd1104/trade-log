@@ -1493,16 +1493,19 @@ body.boot .right>#zone{animation:kk-rise .46s var(--ease) both .14s}
 .st .rng{display:flex; align-items:center; gap:8px; margin-bottom:10px; font-size:12px; color:var(--dim)}
 .st .rng input{background:var(--surface-2); border:1px solid var(--line); color:var(--text); font:inherit; font-size:12px;
   padding:4px 8px; border-radius:var(--r-xs); color-scheme:dark}
-.st .top{display:flex; align-items:baseline; gap:12px; flex-wrap:wrap}
-.st .top .big{font-size:23px; font-weight:700; font-family:var(--font-mono)}
-.st .top .k{font-size:11px; color:var(--faint)}
-.st .top .bl{font-size:11.5px; color:var(--faint); margin-left:auto; font-family:var(--font-mono)}
+.st .top{display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap; padding:4px 2px 2px}
+.st .top .k{font-size:12px; color:var(--dim); margin-bottom:3px}
+.st .top .big{font-size:30px; font-weight:750; line-height:1.1; font-family:var(--font-mono); color:var(--text)}
+.st .top .bl{font-size:11.5px; color:var(--faint); margin-top:6px; font-family:var(--font-mono)}
+.st .top .sd{text-align:right; padding-bottom:22px}
+.st .top .mid{font-size:18px; font-weight:700; font-family:var(--font-mono); color:var(--text)}
+.st .top .big.up,.st .top .mid.up{color:var(--up)} .st .top .big.down,.st .top .mid.down{color:var(--down)}
 .st .g{display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--line-soft); border-radius:var(--r-md);
   overflow:hidden; margin-top:10px}
-.st .g .c{background:var(--surface-2); padding:9px 11px; min-width:0}
-.st .g .k{font-size:10.5px; color:var(--faint)}
-.st .g .k small{margin-left:4px}
-.st .g .v{font-size:15.5px; font-weight:700; margin-top:2px; font-family:var(--font-mono)}
+.st .g .c{background:var(--surface-2); padding:11px 13px; min-width:0}
+.st .g .k{font-size:11.5px; color:var(--dim)}
+.st .g .k small{margin-left:4px; color:var(--faint)}
+.st .g .v{font-size:17px; font-weight:700; margin-top:3px; font-family:var(--font-mono)}
 .st .g .v.gold{color:var(--gold)} .st .g .v.dim{color:var(--dim)}
 .st .empty{font-size:12px; color:var(--faint); padding:8px 0}
 @media(max-width:560px){ .st .g{grid-template-columns:repeat(2,1fr)} }
@@ -6258,9 +6261,11 @@ function statHTML(C){
  if(!DS.length) return h+'<div class="empty">這段期間沒有金流。</div></div>';
  const f=DS[0], l=DS[DS.length-1], n=nw+nl;
  const recv=net+din+dout;   // ⭐ 2026-12-10 Benson：實收＝賺賠＋出入金（＝期末−期初），他主要看這個
- h+='<div class="top"><span class="k">實收</span><span class="big '+cfCls(recv)+'">'+cfAmt(recv)+'</span>'+
-   '<span class="k">實際賺賠</span><span class="big '+cfCls(net)+'">'+cfAmt(net)+'</span>'+
-   '<span class="bl">'+esc(f.date.slice(5))+' 期初 '+acctMoney(f.start_bal)+' → '+esc(l.date.slice(5))+' 期末 '+acctMoney(l.bal)+'</span></div>'+
+ // ⭐ 12-10 Benson「太醜」：實收當主角（大字、左），實際賺賠當配角（右、較小），期初→期末放實收下面
+ h+='<div class="top">'+
+   '<div class="hm"><div class="k">實收</div><div class="big '+cfCls(recv)+'">'+cfAmt(recv)+'</div>'+
+   '<div class="bl">'+esc(f.date.slice(5))+' 期初 '+acctMoney(f.start_bal)+' → '+esc(l.date.slice(5))+' 期末 '+acctMoney(l.bal)+'</div></div>'+
+   '<div class="sd"><div class="k">實際賺賠</div><div class="mid '+cfCls(net)+'">'+cfAmt(net)+'</div></div></div>'+
    '<div class="g">'+
    '<div class="c"><div class="k">入金</div><div class="v gold">'+cfAmt(din)+'</div></div>'+
    '<div class="c"><div class="k">出金</div><div class="v gold">'+cfAmt(dout)+'</div></div>'+
