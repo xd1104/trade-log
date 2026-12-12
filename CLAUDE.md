@@ -3709,7 +3709,10 @@ Benson 2026-09-23 交辦。研究：`tick-research/usopen_scan.py`（以美股�
   守衛：`test_depth_writer.py` ⑤（突變：拿掉擋、條件寫壞都會紅）。
 - ⭐ 2026-12-12 加錄**台指週選**最近到期（> 今天）那一組、價平附近 `DEPTH_WOPT_STRIKES`（10）個履約價 × 買賣權（20 個代碼，只訂 BidAsk；Benson：「錄週選擇權報價（只錄不交易）」）。
   週選不在 `Options.TXO`，是另外的類別 `WOPT_CATS`（證據＝shioaji.log 的 info_shards：TX1／TX2／TX4／TX5 週三、TXU／TXV／TXX／TXY／TXZ 週五）；⛔ 不掃 Options 全部類別（會載上百個個股選擇權分片）。
-  一鍵關 `DEPTH_WOPT_ON = False`；找不到／出錯只印「週選沒訂到」一行、其他照訂；跟月選共用同一次快照（不多問）；`depth_pause` 一起退；畫面「週選 N 筆」分開算。守衛 `test_depth_writer.py` ⑦（含 ⛔⛔ 週選代碼全被 `_is_main_code` 擋下）。
+  ⚠️ 加了週選後忙的日子 .gz 估約 130 MB（10-20 只錄月選就 79 MB）＞ GitHub 單檔 100 MB ⇒ `backup_data.py` 對 > 95 MB 的非 csv **照位元組切段**
+  （`<檔名>.chunks/part01…` 每段 ≤ 90 MB＋`_CHUNKS.json` 記 sha256），`restore_data.py` 依序接回並驗 sha256（`test_backup_chunks.py`）。
+  一鍵關 `DEPTH_WOPT_ON = False`；找不到／出錯只印「週選沒訂到」一行、部分訂不到只剔掉那幾個（log「週選 19／20 個」）、其他照訂；
+  ⛔ 大台／小台／月選訂閱出錯照舊記成「訂閱失敗」（不被週選的隔離吞掉）；跟月選共用同一次快照（不多問）；`depth_pause` 一起退；畫面「週選 N 筆」分開算。守衛 `test_depth_writer.py` ⑦（含 ⛔⛔ 週選代碼全被 `_is_main_code` 擋下）。
 - 券商流量 > `DEPTH_MAX_PCT`（70%）⇒ 當天退訂大台、小台與選擇權（含週選），微台不動。選擇權每天 connect() 時依當時價位重挑。
   ⚠️ 流量現在一天只問一次（`USAGE_EVERY`＝24 小時，11-27 查詢預算改的）⇒ 這道保護最慢要隔天才會動作。
 - 待辦：錄滿一週看流量（`usage/`）與硬碟（每天壓完多大），再決定檔數與備份到 GitHub 的長期容量。

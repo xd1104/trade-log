@@ -373,6 +373,53 @@ try:
     ds(api_wb, C("TMFJ6", delivery_month="202610"), today=dt.date(2026, 9, 29))
     chk("  ⛔ 週選訂閱丟錯 ⇒ 其他 22 個照訂、err 沒記", (len(subd), ns["DEPTH_SUBS"]["err"]), (22, None))
     chk("  ⛔ 週選訂閱丟錯 ⇒ 印一行警告", sum("週選沒訂到" in x for x in logs), 1)
+    # ⭐ QA 12-12：週選只有部分訂不到 ⇒ 只剔掉失敗的那幾個、訊息寫「19／20」、計數不多算
+    ns["WOPT_SEEN"].clear()
+    bad_one = []
+
+    class QuoteW1(Quote):
+        def subscribe(self, c, **kw):
+            if c.code[:3] in ns["WOPT_CATS"] and not bad_one:
+                bad_one.append(c.code)
+                raise RuntimeError("這個訂不到")
+            subd.append(c.code)
+    api_w1 = types.SimpleNamespace(Contracts=api_w.Contracts, quote=QuoteW1(),
+                                   snapshots=lambda cs: [types.SimpleNamespace(close=34567.0)])
+    ns["DEPTH_SUBS"].update(contracts=[], codes=[], wopt_codes=[], err=None)
+    subd.clear()
+    logs.clear()
+    got = ds(api_w1, C("TMFJ6", delivery_month="202610"), today=dt.date(2026, 9, 29))
+    S = ns["DEPTH_SUBS"]
+    chk("  週選部分失敗 ⇒ 真的訂了 41 個、err 沒記", (len(subd), S["err"]), (41, None))
+    chk("  週選部分失敗 ⇒ wopt_codes 19 個、不含失敗那個", (len(S["wopt_codes"]), bad_one[0] in S["wopt_codes"]),
+        (19, False))
+    chk("  週選部分失敗 ⇒ contracts／codes／回傳都剔掉失敗那個（退訂清單不多算）",
+        (len(S["contracts"]), bad_one[0] in S["codes"], bad_one[0] in {c.code for c in got}), (41, False, False))
+    chk("  週選部分失敗 ⇒ 畫面計數用的 WOPT_SEEN 不含失敗那個", (len(ns["WOPT_SEEN"]), bad_one[0] in ns["WOPT_SEEN"]),
+        (19, False))
+    chk("  週選部分失敗 ⇒ log 寫「週選 19／20 個」", any("週選 19／20 個" in x for x in logs), True)
+    chk("  週選部分失敗 ⇒ 沒有印「週選沒訂到」", any("週選沒訂到" in x for x in logs), False)
+    ns["depth_pause"](api_w1, "測試")
+    chk("  週選部分失敗後退訂 ⇒ 全部清空", subd, [])
+    ns["DEPTH_SUBS"]["paused_day"] = None
+
+    # ⭐ QA 12-12：⛔ 大台／小台／月選訂閱丟錯 ⇒ 照舊整段記成「訂閱失敗」（週選的隔離不可以吞掉它們的錯）
+    for who, pick in (("大台", lambda k: k.startswith("TXF")), ("小台", lambda k: k.startswith("MXF")),
+                      ("月選", lambda k: k.startswith("TXO"))):
+        class QuoteX(Quote):
+            def subscribe(self, c, _p=pick, **kw):
+                if _p(c.code):
+                    raise RuntimeError("訂不到 " + c.code)
+                subd.append(c.code)
+        api_x = types.SimpleNamespace(Contracts=api_w.Contracts, quote=QuoteX(),
+                                      snapshots=lambda cs: [types.SimpleNamespace(close=34567.0)])
+        ns["DEPTH_SUBS"].update(contracts=[], codes=[], wopt_codes=[], err=None)
+        subd.clear()
+        ds(api_x, C("TMFJ6", delivery_month="202610"), today=dt.date(2026, 9, 29))
+        chk("  ⛔ %s訂閱丟錯 ⇒ 記成「訂閱失敗」（畫面看得到）" % who,
+            str(ns["DEPTH_SUBS"]["err"] or "").startswith("訂閱失敗"), True)
+    ns["DEPTH_SUBS"].update(contracts=[], codes=[], wopt_codes=[], err=None)
+
     # 沒有任何週選類別（合約表裡就沒有）⇒ 照舊
     ns["DEPTH_SUBS"].update(contracts=[], codes=[], wopt_codes=[], err=None)
     subd.clear()

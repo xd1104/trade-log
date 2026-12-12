@@ -8,11 +8,14 @@
   py -3.11 tools/shioaji/restore_data.py --force   ⇒ 本機已有的也用備份蓋過去（⛔ 先確定本機那份是壞的再用）
 
 每月切開的大 csv（`*.csv.parts/`）會照月份接回原本那一個檔。
+⭐ 2026-12-12 照位元組切段的大檔（`*.chunks/`＋`_CHUNKS.json`，例如忙的日子的五檔 .gz）會依序接回、驗 sha256，對不上就不寫。
 ⛔ 不還原金鑰與開關檔（備份裡本來就沒有）：.env、Sinopac.pfx、MONITOR_KEY.json、VAPID_PRIVATE.txt 要另外放回，
    AUTO_ORDERS_ON／NIGHT_ORDERS_ON／REAL_ORDERS_ON 由他自己在面板上重新打開。
 """
 import csv
+import hashlib
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -46,6 +49,28 @@ def join_parts(parts_dir, out, dry, force):
     return "接回：%s" % out
 
 
+def join_chunks(chunks_dir, out, dry, force):
+    """⭐ 2026-12-12 `<檔名>.chunks/` ⇒ 照 _CHUNKS.json 的 parts 順序接回原檔；sha256 對不上 ⇒ 不寫（舊檔不動）。"""
+    meta = json.loads((chunks_dir / "_CHUNKS.json").read_text(encoding="utf-8"))
+    if out.exists() and not force:
+        return "已存在，不蓋：%s" % out
+    if dry:
+        return "會接回：%s（%d 段）" % (out, len(meta["parts"]))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".restoring")
+    h = hashlib.sha256()
+    with open(tmp, "wb") as w:
+        for n in meta["parts"]:
+            b = (chunks_dir / n).read_bytes()
+            h.update(b)
+            w.write(b)
+    if h.hexdigest() != meta["sha256"] or tmp.stat().st_size != meta["size"]:
+        tmp.unlink()
+        return "⛔ 接回來 sha256／大小對不上，沒寫：%s" % out
+    os.replace(tmp, out)
+    return "接回：%s（%d 段，sha256 相同）" % (out, len(meta["parts"]))
+
+
 def main():
     dry, force = "--dry" in sys.argv, "--force" in sys.argv
     if not SRC.exists():
@@ -60,7 +85,10 @@ def main():
             if p.is_dir() and p.name.endswith(".parts") and (p / "_SPLIT.json").exists():
                 print(join_parts(p, dst_root / rel.parent / p.name[:-len(".parts")], dry, force))
                 continue
-            if not p.is_file() or any(x.endswith(".parts") for x in rel.parts[:-1]):
+            if p.is_dir() and p.name.endswith(".chunks") and (p / "_CHUNKS.json").exists():
+                print(join_chunks(p, dst_root / rel.parent / p.name[:-len(".chunks")], dry, force))
+                continue
+            if not p.is_file() or any(x.endswith((".parts", ".chunks")) for x in rel.parts[:-1]):
                 continue
             dst = dst_root / rel
             if dst.exists() and not force:

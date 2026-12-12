@@ -193,25 +193,35 @@ def depth_subscribe(api, main_contract, today=None, px=None):
                 wopt, werr = [], str(e)[:80]
         wcodes = [c.code for c in wopt]
         ws = set(wcodes)
-        WOPT_SEEN.update(wcodes)
         DEPTH_SUBS.update(contracts=subs, codes=[c.code for c in subs], wopt_codes=wcodes)
+        wfail = set()
         for c in subs:
             try:
                 api.quote.subscribe(c, quote_type=sj.constant.QuoteType.BidAsk,
                                     version=sj.constant.QuoteVersion.v1)
             except Exception as e:        # noqa: BLE001
                 if c.code not in ws:
-                    raise                 # 非週選照舊：整段記成「訂閱失敗」
-                werr = "訂閱失敗：%s" % str(e)[:60]   # ⛔ 週選訂不到只記一句，不影響別的
+                    raise                 # ⛔ 大台／小台／月選照舊：整段記成「訂閱失敗」（test_depth_writer ⑦ 守）
+                wfail.add(c.code)         # ⛔ 週選訂不到：只剔掉那幾個，不影響別的
+                werr = "訂閱失敗：%s" % str(e)[:60]
+        if wfail:
+            # ⭐ QA 12-12：部分失敗只剔掉失敗的代碼（退訂清單、畫面計數都不多算）
+            subs = [c for c in subs if c.code not in wfail]
+            wcodes = [k for k in wcodes if k not in wfail]
+            DEPTH_SUBS.update(contracts=subs, codes=[c.code for c in subs], wopt_codes=wcodes)
+        WOPT_SEEN.update(wcodes)
         DEPTH_SUBS.update(err=None, at=datetime.now().strftime("%m-%d %H:%M"))
         n_opt = sum(1 for c in subs if str(c.code).startswith("TXO") and c.code not in ws)
         print("【五檔錄製】已訂 %s＋選擇權 %d 個（價平 %s 附近，%s 到期）" % (
             "、".join(c.code for c in subs if not str(c.code).startswith("TXO") and c.code not in ws), n_opt,
             int(px) if px else "?", exp or "—"), flush=True)
         if DEPTH_WOPT_ON:
-            if wopt and not werr:
-                print("【五檔錄製】週選 %d 個（類別 %s，%s 到期，%s～%s）" % (
-                    len(wopt), "／".join(wcats), wexp, wcodes[0], wcodes[-1]), flush=True)
+            if wcodes:
+                print("%s【五檔錄製】週選 %s 個（類別 %s，%s 到期，%s～%s）%s" % (
+                    "⚠️ " if wfail else "",
+                    ("%d／%d" % (len(wcodes), len(wopt))) if wfail else len(wcodes),
+                    "／".join(wcats), wexp, wcodes[0], wcodes[-1],
+                    ("；%d 個%s" % (len(wfail), werr)) if wfail else ""), flush=True)
             else:
                 print("⚠️ 【五檔錄製】週選沒訂到（%s；其他照錄）" % (
                     werr or ("沒有現價" if not px else "合約表找不到 %s 任何一個 > 今天到期的" % "／".join(WOPT_CATS))),

@@ -13,6 +13,7 @@
 ⛔⛔ **白名單**：只備份下面列出來的東西。金鑰（.env、*.pfx、MONITOR_KEY.json、VAPID_PRIVATE.txt）、
    開關檔（AUTO_ORDERS_ON、NIGHT_ORDERS_ON、REAL_ORDERS_ON、RISK_OVERRIDE）、記錄檔一律不碰；
    上傳前再掃一次檔名與內容（`_secret_hits()`），有一個可疑就整批不推。
+⭐ 超過 95 MB 的非 csv（五檔 .gz）照位元組切段（`*.chunks/`，2026-12-12）。
 ⭐ 大 csv（> SPLIT_MB）切成「每月一檔」再放（GitHub 單檔上限 100 MB；整份每天改寫會讓 repo 越來越肥）。
    還原：`restore_data.py` 會把每月的檔接回原本那一個。
 ⛔ 只新增／覆蓋，**不刪**（本機刪掉的檔，備份裡照留 —— 備份就是要防手滑）。
@@ -42,6 +43,11 @@ REMOTE = "https://github.com/xd1104/trade-data.git"
 STATUS = HERE / "backup" / "status.json"                     # ⛔ gitignore
 LOCK = HERE / "backup" / "running.lock"
 SPLIT_MB = 20
+# ⭐ 2026-12-12（QA 退件：加錄週選後忙的日子五檔 .gz 估約 130 MB）：GitHub 單檔上限 100 MB ⇒
+#    超過 CHUNK_OVER 的非 csv **照位元組切段**放進 `<檔名>.chunks/part01、part02…`（各 ≤ CHUNK_BYTES）＋`_CHUNKS.json`
+#    （原檔大小、sha256、段落順序）。還原：restore_data.py 依序接回並驗 sha256；手動也行（看 _CHUNKS.json 的 how）。
+CHUNK_OVER = 95e6
+CHUNK_BYTES = 90 * 1000 * 1000
 PUSH_BATCH_MB = 700                                          # 一次 push 別太大（GitHub 單次上限 2 GB）
 
 # ── 白名單 ────────────────────────────────────────────────────────────
@@ -147,15 +153,56 @@ def mirror_file(src, dst):
         return 0
     if src.suffix.lower() == ".csv" and src.stat().st_size > SPLIT_MB * 1e6:
         return split_csv(src, dst.with_name(dst.name + ".parts"))
-    if src.stat().st_size > 95e6:
-        log("⚠️ 跳過超過 95 MB 的非 csv 檔：%s" % src)
-        SKIPPED.append(src.name)
-        return 0
+    if src.stat().st_size > CHUNK_OVER:
+        return chunk_file(src, dst.with_name(dst.name + ".chunks"))
     if _same(src, dst):
         return 0
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
     return 1
+
+
+def chunk_file(src, dst_dir):
+    """
+    ⭐ 2026-12-12 超過 CHUNK_OVER 的非 csv ⇒ dst_dir/part01…（各 ≤ CHUNK_BYTES）＋_CHUNKS.json。⇒ 這次動了幾個檔。
+    ⛔ 只新增／覆蓋，不刪（原檔變短時多出來的舊段落留著；還原只照 _CHUNKS.json 的 parts 接，不會接到它）。
+    原檔大小與修改時間都沒變、段落也都在 ⇒ 不重讀（壓好的 .gz 不會再變，每天只是確認一下）。
+    """
+    st = src.stat()
+    meta_p = dst_dir / "_CHUNKS.json"
+    try:
+        old = json.loads(meta_p.read_text(encoding="utf-8"))
+        if (old.get("size") == st.st_size and old.get("mtime") == int(st.st_mtime)
+                and all((dst_dir / n).exists() for n in old.get("parts", []))):
+            return 0
+    except (OSError, ValueError):
+        pass
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    h = hashlib.sha256()
+    names, changed = [], 0
+    with open(src, "rb") as f:
+        while True:
+            b = f.read(CHUNK_BYTES)
+            if not b:
+                break
+            h.update(b)
+            name = "part%02d" % (len(names) + 1)
+            names.append(name)
+            p = dst_dir / name
+            if p.exists() and p.stat().st_size == len(b) and p.read_bytes() == b:
+                continue
+            p.write_bytes(b)
+            changed += 1
+    meta = {"source": src.name, "size": st.st_size, "mtime": int(st.st_mtime), "sha256": h.hexdigest(),
+            "chunk_bytes": CHUNK_BYTES, "parts": names,
+            "how": "照 parts 的順序把各段位元組直接接起來＝原檔（restore_data.py 會自動接並驗 sha256；"
+                   "手動：Git Bash `cat part01 part02 > 原檔名`、PowerShell 用 cmd /c copy /b part01+part02 原檔名）"}
+    txt = json.dumps(meta, ensure_ascii=False, indent=1)
+    if not meta_p.exists() or meta_p.read_text(encoding="utf-8") != txt:
+        meta_p.write_text(txt, encoding="utf-8")
+        changed += 1
+    log("大檔切段：%s ⇒ %d 段" % (src.name, len(names)))
+    return changed
 
 
 def mirror_tree(src_dir, dst_dir, skip_dirs, skip_ext=()):
