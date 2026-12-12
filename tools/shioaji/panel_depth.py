@@ -22,7 +22,7 @@ def restart_blocks(now):
     raise RuntimeError("panel_depth.restart_blocks 還沒接上")
 
 
-# ⭐ 2026-09-26 研究用：**全天**五檔（微台＋大台近月＋選擇權價平上下 5 檔；2026-09-30 加小台）落地到 depth_logs/。
+# ⭐ 2026-09-26 研究用：**全天**五檔（微台＋大台近月＋選擇權價平上下 5 檔；2026-09-30 加小台；2026-12-12 加週選最近到期那一組）落地到 depth_logs/。
 #    券商不給過去的五檔，錯過就補不回來。⛔ 同一條鐵律：on_bidask 只 append（depth_writer.push）。
 #    ⛔⛔ 大台／選擇權的報價**絕對不可以**進 Today（停損看的價）—— on_bidask 用代碼開頭擋（見 _is_main_code）。
 DEPTH_DIR = HERE / "depth_logs"        # ⛔ gitignore；備份只帶壓好的 .gz
@@ -32,7 +32,18 @@ DEPTH = depth_writer.DepthWriter(DEPTH_DIR)
 DEPTH_OPT_ON = True    # ⭐ 2026-11-30 打開回來：訂閱／快照不算 1,500 次（營業員確認）
 DEPTH_OPT_STRIKES = 10                 # 價平附近幾個履約價（× 買權／賣權 ＝ 20 個合約）
 DEPTH_MAX_PCT = 70.0                   # 券商流量超過這個 % ⇒ 當天退訂大台與選擇權（微台照舊，下單不受影響）
-DEPTH_SUBS = {"contracts": [], "codes": [], "paused_day": None, "err": None, "at": None}
+# ⭐ 2026-12-12 加錄**台指週選**最近到期那一組（Benson：「錄週選擇權報價（只錄不交易）」）。
+#    月選 TXO 是 api.Contracts.Options.TXO；週選是**另外的類別**（永豐合約分片名，證據：shioaji.log 的
+#    SYS/CONTRACT info_shards 出現過 TX1／TX2／TX4／TX5＝週三到期、TXU／TXV／TXX／TXY／TXZ＝週五到期；
+#    TX3／TXW 沒出現過，照樣列著、找不到就跳過）。⛔ 不掃 api.Contracts.Options 全部類別：
+#    那會把上百個個股選擇權分片全載下來。⛔ 不列 TXO（月選本身）、不列 TEO／TFO／TGO（電子／金融／非金電）。
+#    挑法跟月選一樣：到期日 > 今天裡最近的那一個到期日、價平附近 DEPTH_WOPT_STRIKES 個履約價 × 買權／賣權，只訂 BidAsk。
+#    一鍵關：DEPTH_WOPT_ON = False（只少錄週選，其他照舊）。
+DEPTH_WOPT_ON = True
+DEPTH_WOPT_STRIKES = 10                # 價平附近幾個履約價（× 買權／賣權 ＝ 20 個合約，跟月選同規模）
+WOPT_CATS = ("TX1", "TX2", "TX3", "TX4", "TX5", "TXU", "TXV", "TXW", "TXX", "TXY", "TXZ")
+WOPT_SEEN = set()                      # 面板這次開啟後訂過的週選代碼（depth_view 分開計數用；重連換履約價也算得到）
+DEPTH_SUBS = {"contracts": [], "codes": [], "wopt_codes": [], "paused_day": None, "err": None, "at": None}
 
 # ⭐ 2026-10-14【五檔看門狗】10-12 08:59 永豐傳五檔那條線斷了（shioaji.log：「BidAsk FOP receiver disconnected」，
 #    當天 08:30 換登入憑證之後），**成交那條沒斷** ⇒ 原本的斷線看門狗只看成交、什麼都沒發現，
@@ -91,9 +102,45 @@ def depth_check(now_ts, last_ba, tick_quiet, market_open, conn_ok, has_pos, last
     return q, (not has_pos and not near and now_ts - last_retry >= DEPTH_RETRY_EVERY)
 
 
+def _ymd(x):
+    """到期日 ⇒ 'YYYYMMDD'（永豐的 delivery_date 可能是字串 "2026/12/16" 或 date ⇒ 只取數字，⛔ 不假設型別）。"""
+    return "".join(ch for ch in str(x or "") if ch.isdigit())[:8]
+
+
+def depth_wopt_pick(api, today, px):
+    """
+    ⭐ 2026-12-12 台指週選：最近到期（> 今天）那一組、價平附近 DEPTH_WOPT_STRIKES 個履約價 × 買權／賣權。
+    ⇒ (合約清單, 到期日 'YYYYMMDD' 或 None, 用到的類別名)。
+    ⛔ 只讀合約表（api.Contracts.Options.<類別>），不打任何查詢、不訂閱（訂閱由 depth_subscribe 統一做）。
+    ⛔ 任何一個類別出錯只跳過那個類別。
+    """
+    t = _ymd(today)
+    pool = []
+    for cat in WOPT_CATS:
+        try:
+            grp = getattr(api.Contracts.Options, cat, None)
+            if grp is None:
+                continue
+            for c in grp:
+                d = _ymd(getattr(c, "delivery_date", None))
+                if len(d) == 8 and d > t and getattr(c, "strike_price", None):
+                    pool.append((d, cat, c))
+        except Exception:                 # noqa: BLE001  沒有這個類別（AttributeError）或讀壞 ⇒ 跳過
+            continue
+    if not pool or not px:
+        return [], None, []
+    exp = min(d for d, _cat, _c in pool)
+    near = [c for d, _cat, c in pool if d == exp]
+    cats = sorted({cat for d, cat, _c in pool if d == exp})
+    ks = sorted(set(c.strike_price for c in near), key=lambda k: (abs(k - px), k))[:DEPTH_WOPT_STRIKES]
+    got = sorted([c for c in near if c.strike_price in ks], key=lambda c: (c.strike_price, str(c.option_right)))
+    return got, exp, cats
+
+
 def depth_subscribe(api, main_contract, today=None, px=None):
     """
-    訂大台近月＋選擇權近月價平上下 5 檔的五檔（只訂 BidAsk，不訂成交 —— 成交事後抓得到）。
+    訂大台近月＋小台近月＋月選近月價平附近 10 個履約價＋週選最近到期價平附近 10 個履約價（× 買賣權）的五檔
+    （只訂 BidAsk，不訂成交 —— 成交事後抓得到）。
     ⛔ 任何錯只記下來、不往外丟：connect() 不可以因為研究用的東西失敗。
     """
     today = today or date.today()
@@ -119,7 +166,8 @@ def depth_subscribe(api, main_contract, today=None, px=None):
                 subs.append((ms or mxf)[0])
         except Exception as e:
             print("⚠️ 【五檔錄製】小台找不到（其他照錄）：%s" % str(e)[:80], flush=True)
-        if px is None and DEPTH_OPT_ON:
+        # ⭐ 價平用的現價：月選與週選共用**同一次**快照（⛔ 週選不另外問；快照不算 1,500 次）
+        if px is None and (DEPTH_OPT_ON or DEPTH_WOPT_ON):
             try:
                 px = float(api.snapshots([fut])[0].close)
             except Exception:
@@ -133,15 +181,41 @@ def depth_subscribe(api, main_contract, today=None, px=None):
                 ks = sorted(set(c.strike_price for c in near), key=lambda k: (abs(k - px), k))[:DEPTH_OPT_STRIKES]
                 subs += sorted([c for c in near if c.strike_price in ks],
                                key=lambda c: (c.strike_price, str(c.option_right)))
-        DEPTH_SUBS.update(contracts=subs, codes=[c.code for c in subs])
+        # ⭐ 2026-12-12 週選（最近到期那一組）。⛔ 自己包 try：找不到／出錯只印一行，其他照訂、connect() 不受影響。
+        wopt, wexp, wcats, werr = [], None, [], None
+        if px and DEPTH_WOPT_ON:
+            try:
+                have = {c.code for c in subs}
+                wopt, wexp, wcats = depth_wopt_pick(api, today, px)
+                wopt = [c for c in wopt if c.code not in have]     # 保險：跟月選同一個合約就不重訂
+                subs += wopt
+            except Exception as e:        # noqa: BLE001
+                wopt, werr = [], str(e)[:80]
+        wcodes = [c.code for c in wopt]
+        ws = set(wcodes)
+        WOPT_SEEN.update(wcodes)
+        DEPTH_SUBS.update(contracts=subs, codes=[c.code for c in subs], wopt_codes=wcodes)
         for c in subs:
-            api.quote.subscribe(c, quote_type=sj.constant.QuoteType.BidAsk,
-                                version=sj.constant.QuoteVersion.v1)
+            try:
+                api.quote.subscribe(c, quote_type=sj.constant.QuoteType.BidAsk,
+                                    version=sj.constant.QuoteVersion.v1)
+            except Exception as e:        # noqa: BLE001
+                if c.code not in ws:
+                    raise                 # 非週選照舊：整段記成「訂閱失敗」
+                werr = "訂閱失敗：%s" % str(e)[:60]   # ⛔ 週選訂不到只記一句，不影響別的
         DEPTH_SUBS.update(err=None, at=datetime.now().strftime("%m-%d %H:%M"))
-        n_opt = sum(1 for c in subs if str(c.code).startswith("TXO"))
+        n_opt = sum(1 for c in subs if str(c.code).startswith("TXO") and c.code not in ws)
         print("【五檔錄製】已訂 %s＋選擇權 %d 個（價平 %s 附近，%s 到期）" % (
-            "、".join(c.code for c in subs if not str(c.code).startswith("TXO")), n_opt,
+            "、".join(c.code for c in subs if not str(c.code).startswith("TXO") and c.code not in ws), n_opt,
             int(px) if px else "?", exp or "—"), flush=True)
+        if DEPTH_WOPT_ON:
+            if wopt and not werr:
+                print("【五檔錄製】週選 %d 個（類別 %s，%s 到期，%s～%s）" % (
+                    len(wopt), "／".join(wcats), wexp, wcodes[0], wcodes[-1]), flush=True)
+            else:
+                print("⚠️ 【五檔錄製】週選沒訂到（%s；其他照錄）" % (
+                    werr or ("沒有現價" if not px else "合約表找不到 %s 任何一個 > 今天到期的" % "／".join(WOPT_CATS))),
+                    flush=True)
     except Exception as e:
         DEPTH_SUBS["err"] = "訂閱失敗：%s" % str(e)[:120]
         print("⚠️ 【五檔錄製】" + DEPTH_SUBS["err"] + "（真單與停損不受影響）", flush=True)
@@ -149,7 +223,7 @@ def depth_subscribe(api, main_contract, today=None, px=None):
 
 
 def depth_pause(api, why):
-    """流量太高 ⇒ 今天退訂大台與選擇權。微台是真單合約，⛔ 不碰。"""
+    """流量太高 ⇒ 今天退訂大台、小台、月選與週選（全在 DEPTH_SUBS["contracts"] 裡）。微台是真單合約，⛔ 不碰。"""
     import shioaji as sj
     DEPTH_SUBS["paused_day"] = str(date.today())
     for c in DEPTH_SUBS["contracts"]:
@@ -158,8 +232,14 @@ def depth_pause(api, why):
                                   version=sj.constant.QuoteVersion.v1)
         except Exception:
             pass
-    DEPTH_SUBS.update(contracts=[], codes=[])
-    print("⚠️ 【五檔錄製】%s ⇒ 今天先停錄大台與選擇權（微台照錄、下單不受影響）" % why, flush=True)
+    DEPTH_SUBS.update(contracts=[], codes=[], wopt_codes=[])
+    print("⚠️ 【五檔錄製】%s ⇒ 今天先停錄大台、小台與選擇權（含週選）（微台照錄、下單不受影響）" % why, flush=True)
+
+
+def _is_wopt_code(code):
+    """這個代碼是不是週選（畫面分開計數用；⛔ 跟停損無關 —— 擋 Today 的是 live_panel._is_main_code）。"""
+    k = str(code or "")
+    return k in WOPT_SEEN or k[:3] in WOPT_CATS
 
 
 def depth_view():
@@ -168,7 +248,9 @@ def depth_view():
     n_tmf = sum(v for k, v in bc.items() if str(k).startswith(PRODUCT))
     n_txf = sum(v for k, v in bc.items() if str(k).startswith("TXF"))
     n_mxf = sum(v for k, v in bc.items() if str(k).startswith("MXF"))
-    n_opt = sum(v for k, v in bc.items() if str(k).startswith("TXO"))
+    # ⭐ 2026-12-12 週選分開算：訂過的週選代碼（WOPT_SEEN），或代碼開頭是週選類別（TX1…／TXU…）
+    n_wopt = sum(v for k, v in bc.items() if _is_wopt_code(k))
+    n_opt = sum(v for k, v in bc.items() if str(k).startswith("TXO") and not _is_wopt_code(k))
     lost = s["dropped"] + s["lost_io"]
     stale = DEPTH_WD.get("stale_s")
     if stale:
@@ -183,9 +265,9 @@ def depth_view():
     else:
         head, warn = "五檔錄製：訂了 %d 個合約" % (len(DEPTH_SUBS["codes"]) + 1), False
     # ⚠️ 計數只算「面板這次開啟之後」（重啟就歸零；檔案本身是接著寫、不會少）⇒ 句子要講清楚，別讓人以為只錄了幾百筆
-    msg = "%s（%s 這次開啟後已錄 大台 %s／小台 %s／微台 %s／選擇權 %s 筆）" % (
+    msg = "%s（%s 這次開啟後已錄 大台 %s／小台 %s／微台 %s／選擇權 %s／週選 %s 筆）" % (
         head, (s.get("day") or "今天")[5:], format(n_txf, ","), format(n_mxf, ","), format(n_tmf, ","),
-        format(n_opt, ","))
+        format(n_opt, ","), format(n_wopt, ","))
     if lost:
         msg += "　⚠️ 掉了 %s 筆" % format(lost, ",")
         warn = True

@@ -3707,7 +3707,11 @@ Benson 2026-09-23 交辦。研究：`tick-research/usopen_scan.py`（以美股�
 - `depth_writer.py` → `depth_logs/交易所日期.jsonl`（陣列列，格式看檔頭），寫完的日子自動壓 `.gz`；備份只帶 `.gz`。
 - ⛔⛔ `on_bidask`／`on_tick` 一開頭用 `_is_main_code()`（代碼開頭＝PRODUCT）擋掉非微台的報價，**絕不進 Today**（停損看的價）。
   守衛：`test_depth_writer.py` ⑤（突變：拿掉擋、條件寫壞都會紅）。
-- 券商流量 > `DEPTH_MAX_PCT`（70%）⇒ 當天退訂大台與選擇權，微台不動。選擇權每天 connect() 時依當時價位重挑。
+- ⭐ 2026-12-12 加錄**台指週選**最近到期（> 今天）那一組、價平附近 `DEPTH_WOPT_STRIKES`（10）個履約價 × 買賣權（20 個代碼，只訂 BidAsk；Benson：「錄週選擇權報價（只錄不交易）」）。
+  週選不在 `Options.TXO`，是另外的類別 `WOPT_CATS`（證據＝shioaji.log 的 info_shards：TX1／TX2／TX4／TX5 週三、TXU／TXV／TXX／TXY／TXZ 週五）；⛔ 不掃 Options 全部類別（會載上百個個股選擇權分片）。
+  一鍵關 `DEPTH_WOPT_ON = False`；找不到／出錯只印「週選沒訂到」一行、其他照訂；跟月選共用同一次快照（不多問）；`depth_pause` 一起退；畫面「週選 N 筆」分開算。守衛 `test_depth_writer.py` ⑦（含 ⛔⛔ 週選代碼全被 `_is_main_code` 擋下）。
+- 券商流量 > `DEPTH_MAX_PCT`（70%）⇒ 當天退訂大台、小台與選擇權（含週選），微台不動。選擇權每天 connect() 時依當時價位重挑。
+  ⚠️ 流量現在一天只問一次（`USAGE_EVERY`＝24 小時，11-27 查詢預算改的）⇒ 這道保護最慢要隔天才會動作。
 - 待辦：錄滿一週看流量（`usage/`）與硬碟（每天壓完多大），再決定檔數與備份到 GitHub 的長期容量。
 
 ## ⚠️ 已知缺口（2026-09-17 lab-qa 提，PM 裁示「這輪不做」⇒ 寫在這裡留給下一輪）
