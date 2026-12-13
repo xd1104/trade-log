@@ -269,8 +269,10 @@ def _secret_hits(paths):
 
 def commit_and_push():
     """分批 add／commit／push（每批 ≤ PUSH_BATCH_MB）。⇒ (推了幾批, 幾個檔)。"""
-    out = git("status", "--porcelain", "-uall")
-    todo = [ln[3:].strip().strip('"') for ln in out.splitlines() if ln.strip()]
+    # ⭐ 2026-12-13：中文檔名（2026-W51-v1-退回.json）在一般 status 會被寫成八進位跳脫字 ⇒ git add 找不到、整批備份失敗。
+    #   改用 -z（不加引號、不轉碼，NUL 分隔）。
+    out = git("status", "--porcelain", "-z", "-uall")
+    todo = [ent[3:] for ent in out.split("\0") if len(ent) > 3]
     if not todo:
         return 0, 0
     hits = _secret_hits(todo)
